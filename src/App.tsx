@@ -1294,7 +1294,7 @@ export default function App() {
                 </div>
 
                 {prPanelOpen && (
-                  <div className="border-t border-[#EAEAEA] max-h-[280px] overflow-auto">
+                  <div className="border-t border-[#EAEAEA] min-h-[380px] max-h-[520px] overflow-auto">
                     <PrTable
                       prs={
                         dashPrTab === "review"
