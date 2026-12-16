@@ -11,8 +11,10 @@ import {
   GitBranch,
   GitPullRequest,
   Kanban,
+  KeyRound,
   LayoutDashboard,
   ListChecks,
+  LogOut,
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
@@ -21,6 +23,11 @@ import {
   Timer,
   UserCheck,
 } from "lucide-react";
+import {
+  clearAzurePat,
+  hasAzurePat,
+  setAzurePat,
+} from "./integrations/azure-devops/azure.auth";
 import {
   AZURE_DEVOPS_CONFIG,
   DAILY_QUERY_IDS,
@@ -221,8 +228,19 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [lastSynced, setLastSynced] = useState<Date | null>(null);
+  const [patConfigured, setPatConfigured] = useState(() => hasAzurePat());
+  const [showPatModal, setShowPatModal] = useState(() => !hasAzurePat());
+  const [patInput, setPatInput] = useState("");
 
   const loadAzureData = useCallback(async () => {
+    if (!hasAzurePat()) {
+      setPatConfigured(false);
+      setShowPatModal(true);
+      setLoading(false);
+      return;
+    }
+
+    setPatConfigured(true);
     setLoading(true);
     setError(null);
 
@@ -329,6 +347,34 @@ export default function App() {
     const clock = window.setInterval(() => setNow(new Date()), 1000);
     return () => window.clearInterval(clock);
   }, []);
+
+  const handleSavePat = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!patInput.trim()) return;
+    setAzurePat(patInput);
+    setPatInput("");
+    setPatConfigured(true);
+    setShowPatModal(false);
+    void loadAzureData();
+  };
+
+  const handleDisconnectPat = () => {
+    clearAzurePat();
+    setPatConfigured(false);
+    setShowPatModal(true);
+    setCreatedPrs([]);
+    setReviewPrs([]);
+    setDailyTasks([]);
+    setWorkItems([]);
+    setHypercareQuery(null);
+    setIntegrationQuery(null);
+    setCurrentSprint(null);
+    setSprintItems([]);
+    setCurrentUserId(null);
+    setCurrentUserName(null);
+    setLastSynced(null);
+    setError(null);
+  };
 
   const navigateTo = (section: NavSection) => {
     setActiveSection(section);
@@ -623,6 +669,19 @@ export default function App() {
               {currentUserName}
             </span>
           )}
+
+          <button
+            onClick={() => setShowPatModal(true)}
+            title="Configure Azure DevOps PAT (stored in localStorage)"
+            className={`flex items-center gap-1 text-xs px-2 py-1 rounded-[2px] border font-medium ${FOCUS_RING} ${
+              patConfigured
+                ? "bg-[#FFFFFF] hover:bg-[#F4F4F4] border-[#E1DFDD] text-[#252423]"
+                : "bg-[#FFF4CE] border-[#F5DFA0] text-[#8A5000]"
+            }`}
+          >
+            <KeyRound className="w-3.5 h-3.5 text-[#0078D4]" aria-hidden="true" />
+            <span className="hidden sm:inline">PAT</span>
+          </button>
 
           <button
             onClick={() => void loadAzureData()}
@@ -1235,6 +1294,89 @@ export default function App() {
           )}
         </main>
       </div>
+
+      {showPatModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="pat-modal-title"
+          className="fixed inset-0 z-50 bg-[#252423]/40 flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-md bg-[#FFFFFF] border border-[#E1DFDD] rounded-[2px] p-4">
+            <div className="flex items-center justify-between pb-2 border-b border-[#EAEAEA]">
+              <div className="flex items-center gap-2">
+                <KeyRound
+                  className="w-4 h-4 text-[#0078D4]"
+                  aria-hidden="true"
+                />
+                <h2
+                  id="pat-modal-title"
+                  className="text-sm font-semibold text-[#252423]"
+                >
+                  Connect Azure DevOps
+                </h2>
+              </div>
+              {patConfigured && (
+                <button
+                  onClick={() => setShowPatModal(false)}
+                  className={`text-xs text-[#605E5C] hover:text-[#252423] px-1.5 py-0.5 ${FOCUS_RING}`}
+                >
+                  Close
+                </button>
+              )}
+            </div>
+
+            <p className="mt-2.5 text-xs text-[#605E5C] leading-relaxed">
+              Your Personal Access Token is stored{" "}
+              <strong className="text-[#252423]">only in your browser&apos;s localStorage</strong>{" "}
+              on this device and is never included in the deployed bundle.
+            </p>
+
+            <form onSubmit={handleSavePat} className="mt-3 space-y-3">
+              <div>
+                <label
+                  htmlFor="azure-pat-input"
+                  className="block text-xs font-medium text-[#252423] mb-1"
+                >
+                  Azure DevOps PAT ({AZURE_DEVOPS_CONFIG.organization})
+                </label>
+                <input
+                  id="azure-pat-input"
+                  type="password"
+                  value={patInput}
+                  onChange={(e) => setPatInput(e.target.value)}
+                  placeholder="Paste your Azure DevOps PAT..."
+                  autoFocus
+                  className={`w-full bg-[#FFFFFF] border border-[#E1DFDD] rounded-[2px] px-2.5 py-1.5 text-xs text-[#252423] placeholder:text-[#605E5C] focus:border-[#0078D4] focus:outline-none ${FOCUS_RING}`}
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                {patConfigured ? (
+                  <button
+                    type="button"
+                    onClick={handleDisconnectPat}
+                    className={`flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-[2px] border border-[#F1BBBC] bg-[#FDE7E9] text-[#A4262C] font-medium hover:bg-[#fbd5d8] ${FOCUS_RING}`}
+                  >
+                    <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                    Disconnect
+                  </button>
+                ) : (
+                  <span />
+                )}
+
+                <button
+                  type="submit"
+                  disabled={!patInput.trim()}
+                  className={`text-xs px-3 py-1.5 rounded-[2px] bg-[#0078D4] hover:bg-[#106EBE] text-white font-medium disabled:opacity-50 ${FOCUS_RING}`}
+                >
+                  Save &amp; Connect
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

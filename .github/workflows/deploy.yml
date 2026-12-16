@@ -33,7 +33,6 @@ jobs:
       - name: Build
         run: npm run build
         env:
-          VITE_AZURE_DEVOPS_PAT: ${{ secrets.VITE_AZURE_DEVOPS_PAT }}
           VITE_AZURE_DEVOPS_ORG: ${{ vars.VITE_AZURE_DEVOPS_ORG || 'Aptia-Group-US' }}
           VITE_AZURE_DEVOPS_PROJECT: ${{ vars.VITE_AZURE_DEVOPS_PROJECT || '3X' }}
           VITE_AZURE_DEVOPS_TEAM: ${{ vars.VITE_AZURE_DEVOPS_TEAM || 'I2' }}
