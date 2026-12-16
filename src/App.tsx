@@ -158,6 +158,34 @@ function getLeftStripColor(type: string): string {
   }
 }
 
+function getRepoStyle(repoName: string): {
+  pill: string;
+  strip: string;
+} {
+  switch (repoName) {
+    case "typescript-lambdas":
+      return {
+        pill: "bg-[#F3EFFE] text-[#5B21B6] border-[#DDD6FE]",
+        strip: "border-l-[#7C3AED]",
+      };
+    case "3X":
+      return {
+        pill: "bg-[#EFF6FC] text-[#005A9E] border-[#C7E0F4]",
+        strip: "border-l-[#0078D4]",
+      };
+    case "command-center-old":
+      return {
+        pill: "bg-[#FFF4CE] text-[#8A5000] border-[#F5DFA0]",
+        strip: "border-l-[#CA5010]",
+      };
+    default:
+      return {
+        pill: "bg-[#E6F4F1] text-[#0F6C5D] border-[#B2DFD7]",
+        strip: "border-l-[#0F6C5D]",
+      };
+  }
+}
+
 function getTypePillClass(type: string): string {
   switch (type) {
     case "User Story":
@@ -1776,11 +1804,13 @@ function PrTable({
           const approvedCount = (pr.reviewers ?? []).filter(
             (r) => r.vote >= 5,
           ).length;
+          const repoName = pr.repository?.name ?? pr.projectName;
+          const repoStyle = getRepoStyle(repoName);
 
           return (
             <tr
               key={`${mode}-${pr.pullRequestId}`}
-              className="hover:bg-[#F8F8F8] transition-colors"
+              className={`hover:bg-[#F8F8F8] transition-colors border-l-[3px] ${repoStyle.strip}`}
             >
               <td className="py-1.5 px-2.5 align-top tabular-nums text-[#605E5C]">
                 <a
@@ -1815,8 +1845,10 @@ function PrTable({
                 </div>
               </td>
               <td className="py-1.5 px-2 align-top">
-                <span className="inline-block text-[11px] px-1.5 py-0.5 rounded-full bg-[#EFF6FC] text-[#005A9E] border border-[#C7E0F4] truncate max-w-[130px]">
-                  {pr.repository?.name ?? pr.projectName}
+                <span
+                  className={`inline-block text-[11px] px-1.5 py-0.5 rounded-full border font-medium truncate max-w-[130px] ${repoStyle.pill}`}
+                >
+                  {repoName}
                 </span>
               </td>
               <td className="py-1.5 px-2 align-top">
