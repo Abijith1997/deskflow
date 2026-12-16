@@ -274,7 +274,7 @@ export default function App() {
 
   // Interactive filters
   const [repoFilter, setRepoFilter] = useState<RepoFilter>("INCLUDED_3");
-  const [dashPrTab, setDashPrTab] = useState<"review" | "created">("review");
+  const [dashPrTab, setDashPrTab] = useState<"review" | "created">("created");
   const [prPanelOpen, setPrPanelOpen] = useState(false);
   const [dashQueryTab, setDashQueryTab] = useState<"hypercare" | "integration">(
     "hypercare",
@@ -1248,40 +1248,19 @@ export default function App() {
                   <div className="flex items-center gap-2">
                     <button
                       onClick={() =>
-                        void handleRequeueAllBuilds(
-                          Array.from(
-                            new Map(
-                              [...visibleReviewPrs, ...visibleCreatedPrs].map(
-                                (p) => [p.pullRequestId, p],
-                              ),
-                            ).values(),
-                          ),
-                        )
+                        void handleRequeueAllBuilds(visibleCreatedPrs)
                       }
-                      disabled={
-                        requeuingAll ||
-                        visibleReviewPrs.length + visibleCreatedPrs.length === 0
-                      }
+                      disabled={requeuingAll || visibleCreatedPrs.length === 0}
                       className={`flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-[2px] border border-[#E1DFDD] bg-[#FFFFFF] hover:bg-[#F4F4F4] text-[#0078D4] font-medium disabled:opacity-50 ${FOCUS_RING}`}
                     >
                       <RefreshCw
                         className={`w-3 h-3 ${requeuingAll ? "animate-spin" : ""}`}
                         aria-hidden="true"
                       />
-                      Requeue All Builds
+                      Requeue All My Builds
                     </button>
                     {prPanelOpen && (
                       <div className="flex border border-[#E1DFDD] rounded-[2px] bg-[#FFFFFF] overflow-hidden">
-                        <button
-                          onClick={() => setDashPrTab("review")}
-                          className={`text-[11px] px-2 py-0.5 font-medium ${FOCUS_RING} ${
-                            dashPrTab === "review"
-                              ? "bg-[#0078D4] text-white"
-                              : "text-[#605E5C] hover:bg-[#F4F4F4]"
-                          }`}
-                        >
-                          Needs Review ({visibleReviewPrs.length})
-                        </button>
                         <button
                           onClick={() => setDashPrTab("created")}
                           className={`text-[11px] px-2 py-0.5 font-medium ${FOCUS_RING} ${
@@ -1291,6 +1270,16 @@ export default function App() {
                           }`}
                         >
                           Raised ({visibleCreatedPrs.length})
+                        </button>
+                        <button
+                          onClick={() => setDashPrTab("review")}
+                          className={`text-[11px] px-2 py-0.5 font-medium ${FOCUS_RING} ${
+                            dashPrTab === "review"
+                              ? "bg-[#0078D4] text-white"
+                              : "text-[#605E5C] hover:bg-[#F4F4F4]"
+                          }`}
+                        >
+                          Needs Review ({visibleReviewPrs.length})
                         </button>
                       </div>
                     )}
@@ -1352,28 +1341,15 @@ export default function App() {
                 </div>
 
                 <button
-                  onClick={() =>
-                    void handleRequeueAllBuilds(
-                      Array.from(
-                        new Map(
-                          [...visibleCreatedPrs, ...visibleReviewPrs].map(
-                            (p) => [p.pullRequestId, p],
-                          ),
-                        ).values(),
-                      ),
-                    )
-                  }
-                  disabled={
-                    requeuingAll ||
-                    visibleCreatedPrs.length + visibleReviewPrs.length === 0
-                  }
+                  onClick={() => void handleRequeueAllBuilds(visibleCreatedPrs)}
+                  disabled={requeuingAll || visibleCreatedPrs.length === 0}
                   className={`flex items-center gap-1.5 text-xs px-3 py-1 rounded-[2px] bg-[#0078D4] hover:bg-[#106EBE] text-white font-medium disabled:opacity-50 ${FOCUS_RING}`}
                 >
                   <RefreshCw
                     className={`w-3.5 h-3.5 ${requeuingAll ? "animate-spin" : ""}`}
                     aria-hidden="true"
                   />
-                  Requeue All Builds
+                  Requeue All My Builds
                 </button>
               </div>
 
@@ -1927,7 +1903,9 @@ function PrTable({
           <th className="py-1.5 px-2 font-semibold w-24">
             {mode === "created" ? "Approvals" : "Status"}
           </th>
-          <th className="py-1.5 px-2 font-semibold w-24">CI Build</th>
+          {mode === "created" && (
+            <th className="py-1.5 px-2 font-semibold w-24">CI Build</th>
+          )}
           <th className="py-1.5 px-2.5 font-semibold w-16 text-right">Age</th>
         </tr>
       </thead>
@@ -2035,20 +2013,22 @@ function PrTable({
                   )
                 )}
               </td>
-              <td className="py-1.5 px-2 align-top">
-                <button
-                  onClick={() => onRequeuePr(pr)}
-                  disabled={requeuingPrIds.has(pr.pullRequestId)}
-                  title={`Requeue CI build for PR #${pr.pullRequestId}`}
-                  className={`inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-[2px] border border-[#E1DFDD] bg-[#FFFFFF] hover:bg-[#F4F4F4] text-[#0078D4] font-medium disabled:opacity-50 ${FOCUS_RING}`}
-                >
-                  <RefreshCw
-                    className={`w-3 h-3 ${requeuingPrIds.has(pr.pullRequestId) ? "animate-spin" : ""}`}
-                    aria-hidden="true"
-                  />
-                  Requeue
-                </button>
-              </td>
+              {mode === "created" && (
+                <td className="py-1.5 px-2 align-top">
+                  <button
+                    onClick={() => onRequeuePr(pr)}
+                    disabled={requeuingPrIds.has(pr.pullRequestId)}
+                    title={`Requeue CI build for PR #${pr.pullRequestId}`}
+                    className={`inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-[2px] border border-[#E1DFDD] bg-[#FFFFFF] hover:bg-[#F4F4F4] text-[#0078D4] font-medium disabled:opacity-50 ${FOCUS_RING}`}
+                  >
+                    <RefreshCw
+                      className={`w-3 h-3 ${requeuingPrIds.has(pr.pullRequestId) ? "animate-spin" : ""}`}
+                      aria-hidden="true"
+                    />
+                    Requeue
+                  </button>
+                </td>
+              )}
               <td className="py-1.5 px-2.5 align-top text-right text-[#605E5C] tabular-nums">
                 {formatRelativeTime(pr.creationDate)}
               </td>
