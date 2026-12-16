@@ -20,7 +20,6 @@ import {
   RefreshCw,
   Search,
   Table2,
-  Timer,
   UserCheck,
 } from "lucide-react";
 import {
@@ -208,9 +207,9 @@ export default function App() {
 
   // Interactive filters
   const [repoFilter, setRepoFilter] = useState<RepoFilter>("INCLUDED_3");
-  const [overallPrTab, setOverallPrTab] = useState<"created" | "review">(
-    "created",
-  );
+  const [focusArea, setFocusArea] = useState<
+    "review" | "created" | "tasks" | "work" | "queries"
+  >("review");
   const [overallQueryTab, setOverallQueryTab] = useState<
     "hypercare" | "integration"
   >("hypercare");
@@ -775,157 +774,117 @@ export default function App() {
           )}
 
           {activeSection === "overall" && (
-            <>
-              {/* Compact Sprint Strip + KPI Metrics */}
-              <div className="grid grid-cols-6 gap-2 shrink-0">
-                <div className="col-span-2 bg-[#F8F8F8] border border-[#E1DFDD] rounded-[2px] px-3 py-2 flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-xs font-semibold text-[#252423] truncate">
-                        {currentSprint?.name ?? "Loading Sprint..."}
-                      </span>
-                      {daysLeft !== null && (
-                        <span className="inline-flex items-center gap-0.5 text-[11px] px-1.5 py-0.2 rounded-full bg-[#FFF4CE] text-[#8A5000] border border-[#F5DFA0] shrink-0">
-                          <Timer className="w-3 h-3" aria-hidden="true" />
-                          {daysLeft}d
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-[11px] text-[#605E5C] mt-0.5">
-                      {formatShortDate(currentSprint?.attributes.startDate)} –{" "}
-                      {formatShortDate(currentSprint?.attributes.finishDate)} ·{" "}
-                      {sprintStats.doneCount}/{sprintStats.total} done
-                    </div>
-                  </div>
-                  <button
-                    onClick={() => navigateTo("sprint")}
-                    className={`text-xs px-2 py-1 rounded-[2px] bg-[#FFFFFF] hover:bg-[#F4F4F4] border border-[#E1DFDD] text-[#0078D4] font-medium shrink-0 ${FOCUS_RING}`}
+            <div className="grid grid-cols-12 gap-3 flex-1 min-h-0">
+              {/* Primary Focus Stage (Left 8 cols) */}
+              <section
+                aria-label="Primary focus queue"
+                className="col-span-8 bg-[#FFFFFF] border border-[#E1DFDD] rounded-[2px] flex flex-col min-h-0"
+              >
+                <div className="px-3 py-2 bg-[#F8F8F8] border-b border-[#EAEAEA] flex items-center justify-between gap-2 shrink-0 flex-wrap">
+                  <div
+                    role="tablist"
+                    aria-label="Focus queue"
+                    className="flex items-center gap-1 flex-wrap"
                   >
-                    Board
+                    {(
+                      [
+                        ["review", "Needs My Review", visibleReviewPrs.length],
+                        ["created", "Raised by Me", visibleCreatedPrs.length],
+                        ["tasks", "My Daily Tasks", dailyTasks.length],
+                        ["work", "Assigned Work", workItems.length],
+                        [
+                          "queries",
+                          "Daily Queries",
+                          hypercareNewActiveCount + integrationNewActiveCount,
+                        ],
+                      ] as const
+                    ).map(([id, label, count]) => (
+                      <button
+                        key={id}
+                        role="tab"
+                        aria-selected={focusArea === id}
+                        onClick={() => setFocusArea(id)}
+                        className={`text-xs px-2.5 py-1 rounded-[2px] border font-medium transition-colors ${FOCUS_RING} ${
+                          focusArea === id
+                            ? "bg-[#0078D4] border-[#0078D4] text-white"
+                            : "bg-[#FFFFFF] border-[#E1DFDD] text-[#252423] hover:bg-[#F4F4F4]"
+                        }`}
+                      >
+                        {label}{" "}
+                        <span
+                          className={`ml-1 tabular-nums ${
+                            focusArea === id ? "text-white/90" : "text-[#605E5C]"
+                          }`}
+                        >
+                          ({count})
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    onClick={() =>
+                      navigateTo(
+                        focusArea === "review" || focusArea === "created"
+                          ? "prs"
+                          : focusArea === "tasks" || focusArea === "work"
+                            ? "work"
+                            : "queries",
+                      )
+                    }
+                    className={`text-xs text-[#0078D4] hover:underline flex items-center gap-1 font-medium shrink-0 ${FOCUS_RING}`}
+                  >
+                    Full View{" "}
+                    <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
                 </div>
 
-                <KpiCell
-                  label="Raised by Me"
-                  value={visibleCreatedPrs.length}
-                  sub="Active PRs"
-                  accent="text-[#0078D4]"
-                  onClick={() => navigateTo("prs")}
-                />
-                <KpiCell
-                  label="Needs My Review"
-                  value={visibleReviewPrs.length}
-                  sub="Assigned PRs"
-                  accent="text-[#CA5010]"
-                  onClick={() => navigateTo("prs")}
-                />
-                <KpiCell
-                  label="My Daily Tasks"
-                  value={dailyTasks.length}
-                  sub={`${workItems.length} stories/bugs`}
-                  accent="text-[#107C10]"
-                  onClick={() => navigateTo("work")}
-                />
-                <KpiCell
-                  label="Daily Queries"
-                  value={hypercareNewActiveCount + integrationNewActiveCount}
-                  sub="New & Active"
-                  accent="text-[#A4262C]"
-                  onClick={() => navigateTo("queries")}
-                />
-              </div>
-
-              {/* 4-Panel High-Density Overview Grid */}
-              <div className="grid grid-cols-12 gap-2.5 flex-1 min-h-0">
-                {/* Panel 1: Pull Requests */}
-                <section className="col-span-6 bg-[#FFFFFF] border border-[#E1DFDD] rounded-[2px] flex flex-col min-h-0">
-                  <div className="px-3 py-1.5 bg-[#F8F8F8] border-b border-[#EAEAEA] flex items-center justify-between gap-2 shrink-0">
-                    <div className="flex items-center gap-2">
-                      <h2 className="text-xs font-semibold text-[#252423]">
-                        Pull Requests
-                      </h2>
-                      <div className="flex border border-[#E1DFDD] rounded-[2px] bg-[#FFFFFF] overflow-hidden">
-                        <button
-                          onClick={() => setOverallPrTab("created")}
-                          className={`text-[11px] px-2 py-0.5 font-medium ${FOCUS_RING} ${
-                            overallPrTab === "created"
-                              ? "bg-[#0078D4] text-white"
-                              : "text-[#605E5C] hover:bg-[#F4F4F4]"
-                          }`}
-                        >
-                          Raised ({visibleCreatedPrs.length})
-                        </button>
-                        <button
-                          onClick={() => setOverallPrTab("review")}
-                          className={`text-[11px] px-2 py-0.5 font-medium ${FOCUS_RING} ${
-                            overallPrTab === "review"
-                              ? "bg-[#0078D4] text-white"
-                              : "text-[#605E5C] hover:bg-[#F4F4F4]"
-                          }`}
-                        >
-                          Review ({visibleReviewPrs.length})
-                        </button>
-                      </div>
-                    </div>
-                    <button
-                      onClick={() => navigateTo("prs")}
-                      className={`text-[11px] text-[#0078D4] hover:underline flex items-center gap-1 font-medium ${FOCUS_RING}`}
-                    >
-                      Open <ArrowRight className="w-3 h-3" aria-hidden="true" />
-                    </button>
-                  </div>
-
-                  <div className="flex-1 min-h-0 overflow-auto">
-                    <PrTable
-                      prs={(overallPrTab === "created"
-                        ? visibleCreatedPrs
-                        : visibleReviewPrs
-                      ).slice(0, 15)}
-                      currentUserId={currentUserId}
-                      mode={overallPrTab}
+                {focusArea === "queries" && (
+                  <div className="px-3 py-1.5 bg-[#FFFFFF] border-b border-[#EAEAEA] flex items-center gap-1.5 shrink-0">
+                    <FilterChip
+                      active={overallQueryTab === "hypercare"}
+                      onClick={() => setOverallQueryTab("hypercare")}
+                      label={`Hypercare Open Bugs (${hypercareNewActiveCount})`}
+                    />
+                    <FilterChip
+                      active={overallQueryTab === "integration"}
+                      onClick={() => setOverallQueryTab("integration")}
+                      label={`Integration Bugs I1 & I2 (${integrationNewActiveCount})`}
                     />
                   </div>
-                </section>
+                )}
 
-                {/* Panel 2: Daily Queries (New & Active) */}
-                <section className="col-span-6 bg-[#FFFFFF] border border-[#E1DFDD] rounded-[2px] flex flex-col min-h-0">
-                  <div className="px-3 py-1.5 bg-[#F8F8F8] border-b border-[#EAEAEA] flex items-center justify-between gap-2 shrink-0">
-                    <div className="flex items-center gap-2">
-                      <h2 className="text-xs font-semibold text-[#252423]">
-                        Daily Queries (New &amp; Active)
-                      </h2>
-                      <div className="flex border border-[#E1DFDD] rounded-[2px] bg-[#FFFFFF] overflow-hidden">
-                        <button
-                          onClick={() => setOverallQueryTab("hypercare")}
-                          className={`text-[11px] px-2 py-0.5 font-medium ${FOCUS_RING} ${
-                            overallQueryTab === "hypercare"
-                              ? "bg-[#0078D4] text-white"
-                              : "text-[#605E5C] hover:bg-[#F4F4F4]"
-                          }`}
-                        >
-                          Hypercare ({hypercareNewActiveCount})
-                        </button>
-                        <button
-                          onClick={() => setOverallQueryTab("integration")}
-                          className={`text-[11px] px-2 py-0.5 font-medium ${FOCUS_RING} ${
-                            overallQueryTab === "integration"
-                              ? "bg-[#0078D4] text-white"
-                              : "text-[#605E5C] hover:bg-[#F4F4F4]"
-                          }`}
-                        >
-                          I1 &amp; I2 ({integrationNewActiveCount})
-                        </button>
-                      </div>
+                <div className="flex-1 min-h-0 overflow-auto">
+                  {focusArea === "review" && (
+                    <PrTable
+                      prs={visibleReviewPrs}
+                      currentUserId={currentUserId}
+                      mode="review"
+                    />
+                  )}
+                  {focusArea === "created" && (
+                    <PrTable
+                      prs={visibleCreatedPrs}
+                      currentUserId={currentUserId}
+                      mode="created"
+                    />
+                  )}
+                  {focusArea === "tasks" && (
+                    <div className="p-2.5 grid grid-cols-2 gap-2 content-start bg-[#F8F8F8]/40 min-h-full">
+                      {dailyTasks.map((item) => (
+                        <KanbanCard key={`f-t-${item.id}`} item={item} />
+                      ))}
+                      {dailyTasks.length === 0 && (
+                        <div className="col-span-2 py-12 text-center text-xs text-[#605E5C]">
+                          No New or Active Tasks assigned to you.
+                        </div>
+                      )}
                     </div>
-                    <button
-                      onClick={() => navigateTo("queries")}
-                      className={`text-[11px] text-[#0078D4] hover:underline flex items-center gap-1 font-medium ${FOCUS_RING}`}
-                    >
-                      Open <ArrowRight className="w-3 h-3" aria-hidden="true" />
-                    </button>
-                  </div>
-
-                  <div className="flex-1 min-h-0 overflow-auto">
+                  )}
+                  {focusArea === "work" && (
+                    <WorkItemTable items={workItems} />
+                  )}
+                  {focusArea === "queries" && (
                     <WorkItemTable
                       items={(overallQueryTab === "hypercare"
                         ? hypercareQuery?.items ?? []
@@ -933,81 +892,144 @@ export default function App() {
                       ).filter(isNewOrActive)}
                       showAssignee
                     />
-                  </div>
-                </section>
+                  )}
+                </div>
+              </section>
 
-                {/* Panel 3: My Daily Tasks & Assigned Work Items (Kanban Cards) */}
-                <section className="col-span-6 bg-[#FFFFFF] border border-[#E1DFDD] rounded-[2px] flex flex-col min-h-0">
-                  <div className="px-3 py-1.5 bg-[#F8F8F8] border-b border-[#EAEAEA] flex items-center justify-between gap-2 shrink-0">
-                    <h2 className="text-xs font-semibold text-[#252423]">
-                      My Daily Tasks ({dailyTasks.length}) &amp; Assigned Work (
-                      {workItems.length})
-                    </h2>
-                    <button
-                      onClick={() => navigateTo("work")}
-                      className={`text-[11px] text-[#0078D4] hover:underline flex items-center gap-1 font-medium ${FOCUS_RING}`}
-                    >
-                      Open <ArrowRight className="w-3 h-3" aria-hidden="true" />
-                    </button>
-                  </div>
-
-                  <div className="flex-1 min-h-0 overflow-auto p-2 grid grid-cols-2 gap-1.5 content-start bg-[#F8F8F8]/50">
-                    {[...dailyTasks, ...workItems].map((item) => (
-                      <KanbanCard key={`ov-w-${item.id}`} item={item} />
-                    ))}
-                    {dailyTasks.length + workItems.length === 0 && (
-                      <div className="col-span-2 py-8 text-center text-xs text-[#605E5C]">
-                        No active tasks or work items assigned to you.
+              {/* Quiet Right Focus Rail (Right 4 cols) */}
+              <aside
+                aria-label="Sprint and queue summary"
+                className="col-span-4 flex flex-col gap-3 min-h-0"
+              >
+                {/* Current Sprint Card */}
+                <section className="bg-[#F8F8F8] border border-[#E1DFDD] rounded-[2px] p-3 shrink-0">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-medium text-[#605E5C] uppercase tracking-wide">
+                        Current Sprint · Team {AZURE_DEVOPS_CONFIG.team}
                       </div>
-                    )}
-                  </div>
-                </section>
-
-                {/* Panel 4: Sprint I2 Quick Kanban Snapshot */}
-                <section className="col-span-6 bg-[#FFFFFF] border border-[#E1DFDD] rounded-[2px] flex flex-col min-h-0">
-                  <div className="px-3 py-1.5 bg-[#F8F8F8] border-b border-[#EAEAEA] flex items-center justify-between gap-2 shrink-0">
-                    <div className="flex items-center gap-2">
-                      <h2 className="text-xs font-semibold text-[#252423]">
-                        Sprint {AZURE_DEVOPS_CONFIG.team} · Assigned to Me (
-                        {sprintStats.myCount})
+                      <h2 className="text-sm font-semibold text-[#252423] mt-0.5 truncate">
+                        {currentSprint?.name ?? "Loading Sprint..."}
                       </h2>
-                      <span className="text-[11px] px-1.5 py-0.2 rounded-full bg-[#EFF6FC] text-[#005A9E] border border-[#C7E0F4]">
-                        New {sprintStats.newCount}
-                      </span>
-                      <span className="text-[11px] px-1.5 py-0.2 rounded-full bg-[#FFF4CE] text-[#8A5000] border border-[#F5DFA0]">
-                        Active {sprintStats.activeCount}
-                      </span>
-                      <span className="text-[11px] px-1.5 py-0.2 rounded-full bg-[#DFF6DD] text-[#107C10] border border-[#BAE8B7]">
-                        Done {sprintStats.doneCount}
-                      </span>
+                      <div className="text-xs text-[#605E5C] mt-0.5">
+                        {formatShortDate(currentSprint?.attributes.startDate)} –{" "}
+                        {formatShortDate(currentSprint?.attributes.finishDate)}
+                        {daysLeft !== null ? ` · ${daysLeft}d left` : ""}
+                      </div>
                     </div>
                     <button
                       onClick={() => navigateTo("sprint")}
-                      className={`text-[11px] text-[#0078D4] hover:underline flex items-center gap-1 font-medium ${FOCUS_RING}`}
+                      className={`text-xs px-2.5 py-1 rounded-[2px] bg-[#FFFFFF] hover:bg-[#F4F4F4] border border-[#E1DFDD] text-[#0078D4] font-medium shrink-0 ${FOCUS_RING}`}
                     >
-                      Board <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                      Board
                     </button>
                   </div>
 
-                  <div className="flex-1 min-h-0 overflow-auto p-2 grid grid-cols-2 gap-1.5 content-start bg-[#F8F8F8]/50">
-                    {sprintItems
-                      .filter(
-                        (item) =>
-                          currentUserId &&
-                          getAssignedUserId(item) === currentUserId,
-                      )
-                      .map((item) => (
-                        <KanbanCard key={`ov-s-${item.id}`} item={item} />
-                      ))}
-                    {sprintStats.myCount === 0 && (
-                      <div className="col-span-2 py-8 text-center text-xs text-[#605E5C]">
-                        No items in current sprint assigned to you.
-                      </div>
-                    )}
+                  <div className="mt-3">
+                    <div className="flex justify-between text-xs text-[#605E5C] mb-1">
+                      <span>
+                        {sprintStats.doneCount} of {sprintStats.total} completed
+                      </span>
+                      <span className="tabular-nums font-semibold text-[#252423]">
+                        {sprintStats.pct}%
+                      </span>
+                    </div>
+                    <div
+                      role="progressbar"
+                      aria-valuenow={sprintStats.pct}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      className="h-1.5 bg-[#E1DFDD] rounded-full overflow-hidden"
+                    >
+                      <div
+                        className="h-full bg-[#0078D4] transition-all"
+                        style={{ width: `${sprintStats.pct}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="mt-2.5 flex items-center gap-1.5 flex-wrap">
+                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#EFF6FC] text-[#005A9E] border border-[#C7E0F4]">
+                      New {sprintStats.newCount}
+                    </span>
+                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#FFF4CE] text-[#8A5000] border border-[#F5DFA0]">
+                      Active {sprintStats.activeCount}
+                    </span>
+                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#DFF6DD] text-[#107C10] border border-[#BAE8B7]">
+                      Done {sprintStats.doneCount}
+                    </span>
                   </div>
                 </section>
-              </div>
-            </>
+
+                {/* Quiet Queue Summary List */}
+                <section className="bg-[#FFFFFF] border border-[#E1DFDD] rounded-[2px] flex-1 min-h-0 flex flex-col">
+                  <div className="px-3 py-2 bg-[#F8F8F8] border-b border-[#EAEAEA] shrink-0">
+                    <h2 className="text-xs font-semibold text-[#252423]">
+                      Focus Summary
+                    </h2>
+                  </div>
+
+                  <div className="divide-y divide-[#EAEAEA] overflow-y-auto">
+                    {(
+                      [
+                        [
+                          "review",
+                          "PRs Needing My Review",
+                          "Included 3 repos",
+                          visibleReviewPrs.length,
+                        ],
+                        [
+                          "created",
+                          "PRs Raised by Me",
+                          "Included 3 repos",
+                          visibleCreatedPrs.length,
+                        ],
+                        [
+                          "tasks",
+                          "My Daily Tasks",
+                          "New & Active Tasks",
+                          dailyTasks.length,
+                        ],
+                        [
+                          "work",
+                          "Assigned Work Items",
+                          "Bugs, Stories, Features",
+                          workItems.length,
+                        ],
+                        [
+                          "queries",
+                          "Daily Queries",
+                          `${hypercareNewActiveCount} Hypercare · ${integrationNewActiveCount} I1/I2`,
+                          hypercareNewActiveCount + integrationNewActiveCount,
+                        ],
+                      ] as const
+                    ).map(([id, title, sub, count]) => (
+                      <button
+                        key={id}
+                        onClick={() => setFocusArea(id)}
+                        className={`w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left transition-colors ${FOCUS_RING} ${
+                          focusArea === id
+                            ? "bg-[#EFF6FC] border-l-2 border-l-[#0078D4]"
+                            : "hover:bg-[#F8F8F8]"
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium text-[#252423] truncate">
+                            {title}
+                          </div>
+                          <div className="text-[11px] text-[#605E5C] truncate">
+                            {sub}
+                          </div>
+                        </div>
+                        <span className="text-sm font-semibold tabular-nums text-[#0078D4] shrink-0">
+                          {count}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              </aside>
+            </div>
           )}
 
           {activeSection === "prs" && (
@@ -1378,35 +1400,6 @@ export default function App() {
         </div>
       )}
     </div>
-  );
-}
-
-function KpiCell({
-  label,
-  value,
-  sub,
-  accent,
-  onClick,
-}: {
-  label: string;
-  value: number;
-  sub: string;
-  accent: string;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      onClick={onClick}
-      className={`text-left bg-[#F8F8F8] hover:bg-[#F4F4F4] border border-[#E1DFDD] rounded-[2px] px-3 py-1.5 transition-colors ${FOCUS_RING}`}
-    >
-      <div className="text-[11px] font-medium text-[#605E5C] truncate">
-        {label}
-      </div>
-      <div className={`text-xl font-semibold tabular-nums leading-tight ${accent}`}>
-        {value}
-      </div>
-      <div className="text-[11px] text-[#605E5C] truncate">{sub}</div>
-    </button>
   );
 }
 
