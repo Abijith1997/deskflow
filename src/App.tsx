@@ -45,6 +45,8 @@ import type {
 import {
   getCurrentAzureUser,
   getMyActivePullRequests,
+  requeueAllPrBuilds,
+  requeuePrBuild,
 } from "./integrations/azure-devops/services/pull-requests.service";
 import {
   getCurrentSprint,
@@ -291,6 +293,11 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [lastSynced, setLastSynced] = useState<Date | null>(null);
+  const [requeuingPrIds, setRequeuingPrIds] = useState<Set<number>>(
+    () => new Set(),
+  );
+  const [requeuingAll, setRequeuingAll] = useState(false);
+  const [requeueNotice, setRequeueNotice] = useState<string | null>(null);
   const [patConfigured, setPatConfigured] = useState(() => hasAzurePat());
   const [showPatModal, setShowPatModal] = useState(() => !hasAzurePat());
   const [patInput, setPatInput] = useState("");
@@ -437,6 +444,53 @@ export default function App() {
     setCurrentUserName(null);
     setLastSynced(null);
     setError(null);
+  };
+
+  const handleRequeuePr = async (pr: ProjectPullRequest) => {
+    setRequeueNotice(null);
+    setError(null);
+    setRequeuingPrIds((prev) => new Set(prev).add(pr.pullRequestId));
+    try {
+      const count = await requeuePrBuild(pr);
+      setRequeueNotice(
+        `Requeued ${count} CI build${count > 1 ? "s" : ""} for PR #${pr.pullRequestId}.`,
+      );
+      void loadAzureData();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : `Failed to requeue PR #${pr.pullRequestId}`,
+      );
+    } finally {
+      setRequeuingPrIds((prev) => {
+        const next = new Set(prev);
+        next.delete(pr.pullRequestId);
+        return next;
+      });
+    }
+  };
+
+  const handleRequeueAllBuilds = async (prs: ProjectPullRequest[]) => {
+    if (prs.length === 0) return;
+    setRequeueNotice(null);
+    setError(null);
+    setRequeuingAll(true);
+    try {
+      const { requeuedPrs, failedPrs } = await requeueAllPrBuilds(prs);
+      setRequeueNotice(
+        `Requeued CI builds for ${requeuedPrs} PR${requeuedPrs === 1 ? "" : "s"}${
+          failedPrs > 0 ? ` (${failedPrs} without build policy or failed)` : ""
+        }.`,
+      );
+      void loadAzureData();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to requeue all PR builds",
+      );
+    } finally {
+      setRequeuingAll(false);
+    }
   };
 
   const navigateTo = (section: NavSection) => {
@@ -883,6 +937,25 @@ export default function App() {
             </div>
           )}
 
+          {requeueNotice && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="px-3 py-2 rounded-[2px] bg-[#DFF6DD] border border-[#107C10] text-[#107C10] text-xs flex items-center justify-between gap-2 shrink-0"
+            >
+              <span className="flex items-center gap-2 truncate">
+                <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="truncate">{requeueNotice}</span>
+              </span>
+              <button
+                onClick={() => setRequeueNotice(null)}
+                className="text-xs font-medium hover:underline shrink-0"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
           {activeSection === "overall" && (
             <>
               {/* TIER 1: Visual Analytics & Progress Graphs */}
@@ -1173,6 +1246,30 @@ export default function App() {
                   </button>
 
                   <div className="flex items-center gap-2">
+                    <button
+                      onClick={() =>
+                        void handleRequeueAllBuilds(
+                          Array.from(
+                            new Map(
+                              [...visibleReviewPrs, ...visibleCreatedPrs].map(
+                                (p) => [p.pullRequestId, p],
+                              ),
+                            ).values(),
+                          ),
+                        )
+                      }
+                      disabled={
+                        requeuingAll ||
+                        visibleReviewPrs.length + visibleCreatedPrs.length === 0
+                      }
+                      className={`flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-[2px] border border-[#E1DFDD] bg-[#FFFFFF] hover:bg-[#F4F4F4] text-[#0078D4] font-medium disabled:opacity-50 ${FOCUS_RING}`}
+                    >
+                      <RefreshCw
+                        className={`w-3 h-3 ${requeuingAll ? "animate-spin" : ""}`}
+                        aria-hidden="true"
+                      />
+                      Requeue All Builds
+                    </button>
                     {prPanelOpen && (
                       <div className="flex border border-[#E1DFDD] rounded-[2px] bg-[#FFFFFF] overflow-hidden">
                         <button
@@ -1217,6 +1314,8 @@ export default function App() {
                       }
                       currentUserId={currentUserId}
                       mode={dashPrTab}
+                      requeuingPrIds={requeuingPrIds}
+                      onRequeuePr={(pr) => void handleRequeuePr(pr)}
                     />
                   </div>
                 )}
@@ -1226,29 +1325,56 @@ export default function App() {
 
           {activeSection === "prs" && (
             <div className="flex-1 min-h-0 flex flex-col gap-2.5">
-              <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-                <span className="text-xs font-medium text-[#605E5C] mr-1">
-                  Repositories:
-                </span>
-                <FilterChip
-                  active={repoFilter === "INCLUDED_3"}
-                  onClick={() => setRepoFilter("INCLUDED_3")}
-                  label="Included (3)"
-                />
-                {DEFAULT_INCLUDED_REPOS.map((repo) => (
+              <div className="flex items-center justify-between gap-2 shrink-0 flex-wrap">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-xs font-medium text-[#605E5C] mr-1">
+                    Repositories:
+                  </span>
                   <FilterChip
-                    key={repo}
-                    active={repoFilter === repo}
-                    onClick={() => setRepoFilter(repo)}
-                    label={repo}
-                    icon={<FolderGit2 className="w-3 h-3" aria-hidden="true" />}
+                    active={repoFilter === "INCLUDED_3"}
+                    onClick={() => setRepoFilter("INCLUDED_3")}
+                    label="Included (3)"
                   />
-                ))}
-                <FilterChip
-                  active={repoFilter === "ALL_REPOS"}
-                  onClick={() => setRepoFilter("ALL_REPOS")}
-                  label="All Repos"
-                />
+                  {DEFAULT_INCLUDED_REPOS.map((repo) => (
+                    <FilterChip
+                      key={repo}
+                      active={repoFilter === repo}
+                      onClick={() => setRepoFilter(repo)}
+                      label={repo}
+                      icon={<FolderGit2 className="w-3 h-3" aria-hidden="true" />}
+                    />
+                  ))}
+                  <FilterChip
+                    active={repoFilter === "ALL_REPOS"}
+                    onClick={() => setRepoFilter("ALL_REPOS")}
+                    label="All Repos"
+                  />
+                </div>
+
+                <button
+                  onClick={() =>
+                    void handleRequeueAllBuilds(
+                      Array.from(
+                        new Map(
+                          [...visibleCreatedPrs, ...visibleReviewPrs].map(
+                            (p) => [p.pullRequestId, p],
+                          ),
+                        ).values(),
+                      ),
+                    )
+                  }
+                  disabled={
+                    requeuingAll ||
+                    visibleCreatedPrs.length + visibleReviewPrs.length === 0
+                  }
+                  className={`flex items-center gap-1.5 text-xs px-3 py-1 rounded-[2px] bg-[#0078D4] hover:bg-[#106EBE] text-white font-medium disabled:opacity-50 ${FOCUS_RING}`}
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${requeuingAll ? "animate-spin" : ""}`}
+                    aria-hidden="true"
+                  />
+                  Requeue All Builds
+                </button>
               </div>
 
               <div className="grid grid-cols-2 gap-3 flex-1 min-h-0">
@@ -1261,6 +1387,8 @@ export default function App() {
                       prs={visibleCreatedPrs}
                       currentUserId={currentUserId}
                       mode="created"
+                      requeuingPrIds={requeuingPrIds}
+                      onRequeuePr={(pr) => void handleRequeuePr(pr)}
                     />
                   </div>
                 </div>
@@ -1274,6 +1402,8 @@ export default function App() {
                       prs={visibleReviewPrs}
                       currentUserId={currentUserId}
                       mode="review"
+                      requeuingPrIds={requeuingPrIds}
+                      onRequeuePr={(pr) => void handleRequeuePr(pr)}
                     />
                   </div>
                 </div>
@@ -1770,10 +1900,14 @@ function PrTable({
   prs,
   currentUserId,
   mode,
+  requeuingPrIds,
+  onRequeuePr,
 }: {
   prs: ProjectPullRequest[];
   currentUserId: string | null;
   mode: "created" | "review";
+  requeuingPrIds: Set<number>;
+  onRequeuePr: (pr: ProjectPullRequest) => void;
 }) {
   if (prs.length === 0) {
     return (
@@ -1793,7 +1927,8 @@ function PrTable({
           <th className="py-1.5 px-2 font-semibold w-24">
             {mode === "created" ? "Approvals" : "Status"}
           </th>
-          <th className="py-1.5 px-2.5 font-semibold w-20 text-right">Age</th>
+          <th className="py-1.5 px-2 font-semibold w-24">CI Build</th>
+          <th className="py-1.5 px-2.5 font-semibold w-16 text-right">Age</th>
         </tr>
       </thead>
       <tbody className="divide-y divide-[#EAEAEA]">
@@ -1899,6 +2034,20 @@ function PrTable({
                     </span>
                   )
                 )}
+              </td>
+              <td className="py-1.5 px-2 align-top">
+                <button
+                  onClick={() => onRequeuePr(pr)}
+                  disabled={requeuingPrIds.has(pr.pullRequestId)}
+                  title={`Requeue CI build for PR #${pr.pullRequestId}`}
+                  className={`inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-[2px] border border-[#E1DFDD] bg-[#FFFFFF] hover:bg-[#F4F4F4] text-[#0078D4] font-medium disabled:opacity-50 ${FOCUS_RING}`}
+                >
+                  <RefreshCw
+                    className={`w-3 h-3 ${requeuingPrIds.has(pr.pullRequestId) ? "animate-spin" : ""}`}
+                    aria-hidden="true"
+                  />
+                  Requeue
+                </button>
               </td>
               <td className="py-1.5 px-2.5 align-top text-right text-[#605E5C] tabular-nums">
                 {formatRelativeTime(pr.creationDate)}

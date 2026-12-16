@@ -126,6 +126,7 @@ export interface PullRequestAlertInfo {
   hasFailingBuild: boolean;
   failingLabels: string[];
   activeCommentCount: number;
+  buildEvaluationIds: string[];
 }
 
 export interface ProjectPullRequest extends PullRequest {

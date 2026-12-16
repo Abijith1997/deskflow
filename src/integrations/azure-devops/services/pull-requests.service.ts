@@ -86,11 +86,16 @@ export async function getMyActivePullRequests(
     new Date(b.creationDate).getTime() - new Date(a.creationDate).getTime();
 
   const createdSorted = createdLists.flat().sort(sortNewest);
-  const createdWithAlerts = await enrichRaisedPrAlerts(createdSorted, pat);
+  const reviewSorted = reviewLists.flat().sort(sortNewest);
+
+  const [createdWithAlerts, reviewWithAlerts] = await Promise.all([
+    enrichPrAlerts(createdSorted, pat),
+    enrichPrAlerts(reviewSorted, pat),
+  ]);
 
   return {
     createdByMe: createdWithAlerts,
-    needsMyReview: reviewLists.flat().sort(sortNewest),
+    needsMyReview: reviewWithAlerts,
   };
 }
 
@@ -105,11 +110,95 @@ interface PrStatus {
 }
 
 interface PolicyEvaluation {
+  evaluationId?: string;
   status?: string;
-  configuration?: { type?: { displayName?: string } };
+  configuration?: {
+    isEnabled?: boolean;
+    type?: { id?: string; displayName?: string };
+  };
 }
 
-async function enrichRaisedPrAlerts(
+const BUILD_POLICY_TYPE_ID = '0609b952-1397-4640-95ec-e00a01b2c241';
+
+function isBuildPolicy(p: PolicyEvaluation): boolean {
+  return (
+    p.configuration?.isEnabled !== false &&
+    (p.configuration?.type?.id === BUILD_POLICY_TYPE_ID ||
+      p.configuration?.type?.displayName === 'Build')
+  );
+}
+
+async function fetchPrPolicyEvaluations(
+  pr: ProjectPullRequest,
+  pat?: string,
+): Promise<PolicyEvaluation[]> {
+  const projectId = pr.repository?.project?.id;
+  if (!projectId) return [];
+
+  const res = await azureRequest<AzureListResponse<PolicyEvaluation>>(
+    `/policy/evaluations?artifactId=${encodeURIComponent(
+      `vstfs:///CodeReview/CodeReviewId/${projectId}/${pr.pullRequestId}`,
+    )}&api-version=7.1-preview.1`,
+    { pat, config: { project: pr.projectName } },
+  );
+
+  return res.value;
+}
+
+export async function requeuePrBuild(
+  pr: ProjectPullRequest,
+  pat?: string,
+): Promise<number> {
+  let evaluationIds = pr.alert?.buildEvaluationIds ?? [];
+
+  if (evaluationIds.length === 0) {
+    const evaluations = await fetchPrPolicyEvaluations(pr, pat);
+    evaluationIds = evaluations
+      .filter(isBuildPolicy)
+      .map((p) => p.evaluationId)
+      .filter((id): id is string => Boolean(id));
+  }
+
+  if (evaluationIds.length === 0) {
+    throw new Error(`No CI build policy found for PR #${pr.pullRequestId}`);
+  }
+
+  await Promise.all(
+    evaluationIds.map((evaluationId) =>
+      azureRequest(
+        `/policy/evaluations/${evaluationId}?api-version=7.1-preview.1`,
+        {
+          method: 'PATCH',
+          pat,
+          config: { project: pr.projectName },
+        },
+      ),
+    ),
+  );
+
+  return evaluationIds.length;
+}
+
+export async function requeueAllPrBuilds(
+  prs: ProjectPullRequest[],
+  pat?: string,
+): Promise<{ requeuedPrs: number; failedPrs: number }> {
+  const results = await Promise.allSettled(
+    prs.map((pr) => requeuePrBuild(pr, pat)),
+  );
+
+  let requeuedPrs = 0;
+  let failedPrs = 0;
+
+  for (const res of results) {
+    if (res.status === 'fulfilled') requeuedPrs += 1;
+    else failedPrs += 1;
+  }
+
+  return { requeuedPrs, failedPrs };
+}
+
+async function enrichPrAlerts(
   prs: ProjectPullRequest[],
   pat?: string,
 ): Promise<ProjectPullRequest[]> {
@@ -129,16 +218,12 @@ async function enrichRaisedPrAlerts(
           { pat, config: { project: pr.projectName } },
         ),
         projectId
-          ? azureRequest<AzureListResponse<PolicyEvaluation>>(
-              `/policy/evaluations?artifactId=${encodeURIComponent(
-                `vstfs:///CodeReview/CodeReviewId/${projectId}/${pr.pullRequestId}`,
-              )}&api-version=7.1-preview.1`,
-              { pat, config: { project: pr.projectName } },
-            )
-          : Promise.resolve({ count: 0, value: [] as PolicyEvaluation[] }),
+          ? fetchPrPolicyEvaluations(pr, pat)
+          : Promise.resolve([] as PolicyEvaluation[]),
       ]);
 
       const failingLabels: string[] = [];
+      const buildEvaluationIds: string[] = [];
 
       if (statusesRes.status === 'fulfilled') {
         for (const s of statusesRes.value.value) {
@@ -149,7 +234,10 @@ async function enrichRaisedPrAlerts(
       }
 
       if (policyRes.status === 'fulfilled') {
-        for (const p of policyRes.value.value) {
+        for (const p of policyRes.value) {
+          if (isBuildPolicy(p) && p.evaluationId) {
+            buildEvaluationIds.push(p.evaluationId);
+          }
           if (p.status === 'rejected' || p.status === 'broken') {
             failingLabels.push(
               `${p.configuration?.type?.displayName ?? 'Build'} failed`,
@@ -173,6 +261,7 @@ async function enrichRaisedPrAlerts(
           hasFailingBuild: failingLabels.length > 0,
           failingLabels: Array.from(new Set(failingLabels)),
           activeCommentCount,
+          buildEvaluationIds,
         },
       };
     }),
