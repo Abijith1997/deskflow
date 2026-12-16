@@ -57,6 +57,16 @@ type RepoFilter =
   | (typeof DEFAULT_INCLUDED_REPOS)[number];
 
 const NEW_OR_ACTIVE_STATES = new Set(["New", "Active"]);
+const STATE_SORT_ORDER: Record<string, number> = {
+  New: 1,
+  Active: 2,
+  Development: 3,
+  "BAT Completed": 4,
+  Resolved: 5,
+  Done: 6,
+  Closed: 7,
+};
+
 const FOCUS_RING =
   "focus-visible:outline-2 focus-visible:outline-[#0078d4] focus-visible:outline-offset-1";
 
@@ -175,11 +185,34 @@ function getStatePillClass(state: string): string {
   }
 }
 
+function summarizeStates(items: WorkItem[]) {
+  let newCount = 0;
+  let activeCount = 0;
+  let inProgressOther = 0;
+  let doneCount = 0;
+
+  for (const item of items) {
+    const s = getFieldString(item, "System.State");
+    if (s === "New") newCount += 1;
+    else if (s === "Active") activeCount += 1;
+    else if (s === "Closed" || s === "Done" || s === "Resolved") doneCount += 1;
+    else inProgressOther += 1;
+  }
+
+  return {
+    total: items.length,
+    newCount,
+    activeCount,
+    inProgressOther,
+    doneCount,
+  };
+}
+
 const SECTION_LABELS: Record<NavSection, string> = {
-  overall: "Overview",
+  overall: "Dashboard",
   prs: "Pull Requests",
   queries: "Daily Queries",
-  work: "My Work & Tasks",
+  work: "My Work & Bugs",
   sprint: "Sprint Board",
 };
 
@@ -207,12 +240,10 @@ export default function App() {
 
   // Interactive filters
   const [repoFilter, setRepoFilter] = useState<RepoFilter>("INCLUDED_3");
-  const [focusArea, setFocusArea] = useState<
-    "review" | "created" | "tasks" | "work" | "queries"
-  >("review");
-  const [overallQueryTab, setOverallQueryTab] = useState<
-    "hypercare" | "integration"
-  >("hypercare");
+  const [dashPrTab, setDashPrTab] = useState<"review" | "created">("review");
+  const [dashQueryTab, setDashQueryTab] = useState<"hypercare" | "integration">(
+    "hypercare",
+  );
   const [queryStateFilter, setQueryStateFilter] = useState<
     "new_active" | "all"
   >("new_active");
@@ -414,6 +445,24 @@ export default function App() {
     [reviewPrs, filterPrsByRepo],
   );
 
+  // My bugs sorted by status (New -> Active -> Development -> BAT Completed -> ...)
+  const myBugsSortedByStatus = useMemo(() => {
+    const bugs = workItems.filter(
+      (i) => getFieldString(i, "System.WorkItemType") === "Bug",
+    );
+    return [...bugs].sort((a, b) => {
+      const sa = getFieldString(a, "System.State");
+      const sb = getFieldString(b, "System.State");
+      const oa = STATE_SORT_ORDER[sa] ?? 99;
+      const ob = STATE_SORT_ORDER[sb] ?? 99;
+      if (oa !== ob) return oa - ob;
+      return (
+        new Date(getFieldString(b, "System.ChangedDate")).getTime() -
+        new Date(getFieldString(a, "System.ChangedDate")).getTime()
+      );
+    });
+  }, [workItems]);
+
   const hypercareFiltered = useMemo(() => {
     const items = hypercareQuery?.items ?? [];
     const byState =
@@ -442,34 +491,46 @@ export default function App() {
       : byState;
   }, [integrationQuery, queryStateFilter, searchText]);
 
-  const hypercareNewActiveCount = useMemo(
-    () => (hypercareQuery?.items ?? []).filter(isNewOrActive).length,
+  const hypercareNewActive = useMemo(
+    () => (hypercareQuery?.items ?? []).filter(isNewOrActive),
     [hypercareQuery],
   );
-  const integrationNewActiveCount = useMemo(
-    () => (integrationQuery?.items ?? []).filter(isNewOrActive).length,
+  const integrationNewActive = useMemo(
+    () => (integrationQuery?.items ?? []).filter(isNewOrActive),
     [integrationQuery],
   );
 
-  const sprintStats = useMemo(() => {
-    let newCount = 0;
-    let activeCount = 0;
-    let doneCount = 0;
-    let myCount = 0;
-    for (const item of sprintItems) {
-      const state = getFieldString(item, "System.State");
-      if (state === "New") newCount += 1;
-      else if (state === "Closed" || state === "Done" || state === "Resolved")
-        doneCount += 1;
-      else activeCount += 1;
-      if (currentUserId && getAssignedUserId(item) === currentUserId) {
-        myCount += 1;
-      }
-    }
-    const total = sprintItems.length;
-    const pct = total > 0 ? Math.round((doneCount / total) * 100) : 0;
-    return { total, newCount, activeCount, doneCount, myCount, pct };
-  }, [sprintItems, currentUserId]);
+  const sprintStateSummary = useMemo(
+    () => summarizeStates(sprintItems),
+    [sprintItems],
+  );
+  const myWorkStateSummary = useMemo(
+    () => summarizeStates([...dailyTasks, ...workItems]),
+    [dailyTasks, workItems],
+  );
+  const queryBugsStateSummary = useMemo(
+    () =>
+      summarizeStates([
+        ...(hypercareQuery?.items ?? []),
+        ...(integrationQuery?.items ?? []),
+      ]),
+    [hypercareQuery, integrationQuery],
+  );
+
+  const mySprintTasks = useMemo(
+    () =>
+      sprintItems.filter(
+        (item) => currentUserId && getAssignedUserId(item) === currentUserId,
+      ),
+    [sprintItems, currentUserId],
+  );
+
+  const sprintPct =
+    sprintStateSummary.total > 0
+      ? Math.round(
+          (sprintStateSummary.doneCount / sprintStateSummary.total) * 100,
+        )
+      : 0;
 
   const visibleSprintItems = useMemo(() => {
     const q = searchText.trim().toLowerCase();
@@ -563,7 +624,7 @@ export default function App() {
   }> = [
     {
       id: "overall",
-      label: "Overview",
+      label: "Dashboard",
       icon: <LayoutDashboard className="w-4 h-4 shrink-0" aria-hidden="true" />,
     },
     {
@@ -574,13 +635,13 @@ export default function App() {
     },
     {
       id: "queries",
-      label: "Daily Queries",
+      label: "Bugs & Queries",
       icon: <FileSearch className="w-4 h-4 shrink-0" aria-hidden="true" />,
-      badge: hypercareNewActiveCount + integrationNewActiveCount,
+      badge: hypercareNewActive.length + integrationNewActive.length,
     },
     {
       id: "work",
-      label: "My Work & Tasks",
+      label: "My Work & Bugs",
       icon: <ListChecks className="w-4 h-4 shrink-0" aria-hidden="true" />,
       badge: dailyTasks.length + workItems.length,
     },
@@ -588,7 +649,7 @@ export default function App() {
       id: "sprint",
       label: `Sprint ${AZURE_DEVOPS_CONFIG.team}`,
       icon: <CalendarRange className="w-4 h-4 shrink-0" aria-hidden="true" />,
-      badge: sprintStats.total,
+      badge: sprintStateSummary.total,
     },
   ];
 
@@ -616,7 +677,6 @@ export default function App() {
             />
           </div>
 
-          {/* Breadcrumb */}
           <nav
             aria-label="Breadcrumb"
             className="flex items-center gap-1 text-xs min-w-0"
@@ -678,7 +738,10 @@ export default function App() {
                 : "bg-[#FFF4CE] border-[#F5DFA0] text-[#8A5000]"
             }`}
           >
-            <KeyRound className="w-3.5 h-3.5 text-[#0078D4]" aria-hidden="true" />
+            <KeyRound
+              className="w-3.5 h-3.5 text-[#0078D4]"
+              aria-hidden="true"
+            />
             <span className="hidden sm:inline">PAT</span>
           </button>
 
@@ -708,7 +771,7 @@ export default function App() {
         </div>
       </header>
 
-      {/* Body: Collapsible Left Vertical Sidebar + Main Content */}
+      {/* Body: Collapsible Left Vertical Sidebar + Scrollable Workspace */}
       <div className="flex-1 min-h-0 flex">
         <aside
           aria-label="Primary navigation"
@@ -754,19 +817,19 @@ export default function App() {
               </div>
               <div className="mt-0.5">
                 {daysLeft !== null ? `${daysLeft}d left` : "Current"} ·{" "}
-                {sprintStats.pct}% done
+                {sprintPct}% done
               </div>
             </div>
           )}
         </aside>
 
-        {/* Main Workspace Canvas */}
-        <main className="flex-1 min-w-0 min-h-0 bg-[#FFFFFF] p-3 flex flex-col gap-2.5 overflow-hidden">
+        {/* Main Canvas */}
+        <main className="flex-1 min-w-0 min-h-0 bg-[#FFFFFF] p-4 flex flex-col gap-4 overflow-y-auto">
           {error && (
             <div
               role="alert"
               aria-live="polite"
-              className="px-2.5 py-1.5 rounded-[2px] bg-[#FDE7E9] border border-[#D13438] text-[#A4262C] text-xs flex items-center gap-2 shrink-0"
+              className="px-3 py-2 rounded-[2px] bg-[#FDE7E9] border border-[#D13438] text-[#A4262C] text-xs flex items-center gap-2 shrink-0"
             >
               <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span className="truncate">{error}</span>
@@ -774,266 +837,278 @@ export default function App() {
           )}
 
           {activeSection === "overall" && (
-            <div className="grid grid-cols-12 gap-3 flex-1 min-h-0">
-              {/* Primary Focus Stage (Left 8 cols) */}
+            <>
+              {/* TIER 1: Visual Analytics & Progress Graphs */}
               <section
-                aria-label="Primary focus queue"
-                className="col-span-8 bg-[#FFFFFF] border border-[#E1DFDD] rounded-[2px] flex flex-col min-h-0"
+                aria-label="Progress and state analytics"
+                className="grid grid-cols-12 gap-3 shrink-0"
               >
-                <div className="px-3 py-2 bg-[#F8F8F8] border-b border-[#EAEAEA] flex items-center justify-between gap-2 shrink-0 flex-wrap">
-                  <div
-                    role="tablist"
-                    aria-label="Focus queue"
-                    className="flex items-center gap-1 flex-wrap"
-                  >
-                    {(
-                      [
-                        ["review", "Needs My Review", visibleReviewPrs.length],
-                        ["created", "Raised by Me", visibleCreatedPrs.length],
-                        ["tasks", "My Daily Tasks", dailyTasks.length],
-                        ["work", "Assigned Work", workItems.length],
-                        [
-                          "queries",
-                          "Daily Queries",
-                          hypercareNewActiveCount + integrationNewActiveCount,
-                        ],
-                      ] as const
-                    ).map(([id, label, count]) => (
-                      <button
-                        key={id}
-                        role="tab"
-                        aria-selected={focusArea === id}
-                        onClick={() => setFocusArea(id)}
-                        className={`text-xs px-2.5 py-1 rounded-[2px] border font-medium transition-colors ${FOCUS_RING} ${
-                          focusArea === id
-                            ? "bg-[#0078D4] border-[#0078D4] text-white"
-                            : "bg-[#FFFFFF] border-[#E1DFDD] text-[#252423] hover:bg-[#F4F4F4]"
-                        }`}
-                      >
-                        {label}{" "}
-                        <span
-                          className={`ml-1 tabular-nums ${
-                            focusArea === id ? "text-white/90" : "text-[#605E5C]"
-                          }`}
-                        >
-                          ({count})
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-
-                  <button
-                    onClick={() =>
-                      navigateTo(
-                        focusArea === "review" || focusArea === "created"
-                          ? "prs"
-                          : focusArea === "tasks" || focusArea === "work"
-                            ? "work"
-                            : "queries",
-                      )
+                {/* Graph 1: Sprint Progress Donut Ring */}
+                <div className="col-span-4 bg-[#F8F8F8] border border-[#E1DFDD] rounded-[2px] p-3 flex items-center gap-4">
+                  <DonutProgress
+                    percent={sprintPct}
+                    newCount={sprintStateSummary.newCount}
+                    activeCount={
+                      sprintStateSummary.activeCount +
+                      sprintStateSummary.inProgressOther
                     }
-                    className={`text-xs text-[#0078D4] hover:underline flex items-center gap-1 font-medium shrink-0 ${FOCUS_RING}`}
-                  >
-                    Full View{" "}
-                    <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
+                    doneCount={sprintStateSummary.doneCount}
+                    total={sprintStateSummary.total}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-[#605E5C]">
+                      Sprint Progress · Team {AZURE_DEVOPS_CONFIG.team}
+                    </div>
+                    <div className="text-sm font-semibold text-[#252423] truncate mt-0.5">
+                      {currentSprint?.name ?? "Loading Sprint..."}
+                    </div>
+                    <div className="text-xs text-[#605E5C] mt-0.5">
+                      {formatShortDate(currentSprint?.attributes.startDate)} –{" "}
+                      {formatShortDate(currentSprint?.attributes.finishDate)}
+                      {daysLeft !== null ? ` · ${daysLeft}d left` : ""}
+                    </div>
+                    <div className="mt-2 flex items-center gap-2 text-[11px] text-[#605E5C] flex-wrap">
+                      <LegendDot color="bg-[#0078D4]" label={`New ${sprintStateSummary.newCount}`} />
+                      <LegendDot
+                        color="bg-[#F2C811]"
+                        label={`Active ${
+                          sprintStateSummary.activeCount +
+                          sprintStateSummary.inProgressOther
+                        }`}
+                      />
+                      <LegendDot color="bg-[#107C10]" label={`Done ${sprintStateSummary.doneCount}`} />
+                    </div>
+                  </div>
                 </div>
 
-                {focusArea === "queries" && (
-                  <div className="px-3 py-1.5 bg-[#FFFFFF] border-b border-[#EAEAEA] flex items-center gap-1.5 shrink-0">
-                    <FilterChip
-                      active={overallQueryTab === "hypercare"}
-                      onClick={() => setOverallQueryTab("hypercare")}
-                      label={`Hypercare Open Bugs (${hypercareNewActiveCount})`}
+                {/* Graph 2: Item States Distribution Stacked Bars */}
+                <div className="col-span-4 bg-[#F8F8F8] border border-[#E1DFDD] rounded-[2px] p-3 flex flex-col justify-between">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-[#605E5C]">
+                      Item States Progress
+                    </span>
+                    <span className="text-[11px] text-[#605E5C]">
+                      New / Active / Other / Done
+                    </span>
+                  </div>
+                  <div className="space-y-2 mt-2">
+                    <StateProgressBar
+                      label={`Sprint ${AZURE_DEVOPS_CONFIG.team}`}
+                      summary={sprintStateSummary}
                     />
-                    <FilterChip
-                      active={overallQueryTab === "integration"}
-                      onClick={() => setOverallQueryTab("integration")}
-                      label={`Integration Bugs I1 & I2 (${integrationNewActiveCount})`}
+                    <StateProgressBar
+                      label="My Assigned"
+                      summary={myWorkStateSummary}
+                    />
+                    <StateProgressBar
+                      label="Query Bugs"
+                      summary={queryBugsStateSummary}
                     />
                   </div>
-                )}
+                </div>
 
-                <div className="flex-1 min-h-0 overflow-auto">
-                  {focusArea === "review" && (
-                    <PrTable
-                      prs={visibleReviewPrs}
-                      currentUserId={currentUserId}
-                      mode="review"
+                {/* Card 3: Quick Action Summary */}
+                <div className="col-span-4 bg-[#F8F8F8] border border-[#E1DFDD] rounded-[2px] p-3 flex flex-col justify-between">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-[#605E5C]">
+                    Attention Queue
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5 mt-2">
+                    <ActionTile
+                      label="PRs to Review"
+                      value={visibleReviewPrs.length}
+                      accent="text-[#CA5010]"
+                      onClick={() => navigateTo("prs")}
                     />
-                  )}
-                  {focusArea === "created" && (
-                    <PrTable
-                      prs={visibleCreatedPrs}
-                      currentUserId={currentUserId}
-                      mode="created"
+                    <ActionTile
+                      label="PRs Raised"
+                      value={visibleCreatedPrs.length}
+                      accent="text-[#0078D4]"
+                      onClick={() => navigateTo("prs")}
                     />
-                  )}
-                  {focusArea === "tasks" && (
-                    <div className="p-2.5 grid grid-cols-2 gap-2 content-start bg-[#F8F8F8]/40 min-h-full">
-                      {dailyTasks.map((item) => (
-                        <KanbanCard key={`f-t-${item.id}`} item={item} />
-                      ))}
-                      {dailyTasks.length === 0 && (
-                        <div className="col-span-2 py-12 text-center text-xs text-[#605E5C]">
-                          No New or Active Tasks assigned to you.
-                        </div>
-                      )}
-                    </div>
-                  )}
-                  {focusArea === "work" && (
-                    <WorkItemTable items={workItems} />
-                  )}
-                  {focusArea === "queries" && (
-                    <WorkItemTable
-                      items={(overallQueryTab === "hypercare"
-                        ? hypercareQuery?.items ?? []
-                        : integrationQuery?.items ?? []
-                      ).filter(isNewOrActive)}
-                      showAssignee
+                    <ActionTile
+                      label="My Bugs"
+                      value={myBugsSortedByStatus.length}
+                      accent="text-[#D13438]"
+                      onClick={() => navigateTo("work")}
                     />
-                  )}
+                    <ActionTile
+                      label="New & Active Query Bugs"
+                      value={
+                        hypercareNewActive.length + integrationNewActive.length
+                      }
+                      accent="text-[#107C10]"
+                      onClick={() => navigateTo("queries")}
+                    />
+                  </div>
                 </div>
               </section>
 
-              {/* Quiet Right Focus Rail (Right 4 cols) */}
-              <aside
-                aria-label="Sprint and queue summary"
-                className="col-span-4 flex flex-col gap-3 min-h-0"
-              >
-                {/* Current Sprint Card */}
-                <section className="bg-[#F8F8F8] border border-[#E1DFDD] rounded-[2px] p-3 shrink-0">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="text-[11px] font-medium text-[#605E5C] uppercase tracking-wide">
-                        Current Sprint · Team {AZURE_DEVOPS_CONFIG.team}
-                      </div>
-                      <h2 className="text-sm font-semibold text-[#252423] mt-0.5 truncate">
-                        {currentSprint?.name ?? "Loading Sprint..."}
+              {/* TIER 2: Pull Requests + My Bugs Sorted by Status */}
+              <section className="grid grid-cols-12 gap-3 min-h-[300px]">
+                {/* Pull Requests */}
+                <div className="col-span-6 bg-[#FFFFFF] border border-[#E1DFDD] rounded-[2px] flex flex-col min-h-0">
+                  <div className="px-3 py-2 bg-[#F8F8F8] border-b border-[#EAEAEA] flex items-center justify-between gap-2 shrink-0">
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-xs font-semibold text-[#252423]">
+                        Pull Requests
                       </h2>
-                      <div className="text-xs text-[#605E5C] mt-0.5">
-                        {formatShortDate(currentSprint?.attributes.startDate)} –{" "}
-                        {formatShortDate(currentSprint?.attributes.finishDate)}
-                        {daysLeft !== null ? ` · ${daysLeft}d left` : ""}
+                      <div className="flex border border-[#E1DFDD] rounded-[2px] bg-[#FFFFFF] overflow-hidden">
+                        <button
+                          onClick={() => setDashPrTab("review")}
+                          className={`text-[11px] px-2 py-0.5 font-medium ${FOCUS_RING} ${
+                            dashPrTab === "review"
+                              ? "bg-[#0078D4] text-white"
+                              : "text-[#605E5C] hover:bg-[#F4F4F4]"
+                          }`}
+                        >
+                          Needs Review ({visibleReviewPrs.length})
+                        </button>
+                        <button
+                          onClick={() => setDashPrTab("created")}
+                          className={`text-[11px] px-2 py-0.5 font-medium ${FOCUS_RING} ${
+                            dashPrTab === "created"
+                              ? "bg-[#0078D4] text-white"
+                              : "text-[#605E5C] hover:bg-[#F4F4F4]"
+                          }`}
+                        >
+                          Raised ({visibleCreatedPrs.length})
+                        </button>
                       </div>
                     </div>
                     <button
-                      onClick={() => navigateTo("sprint")}
-                      className={`text-xs px-2.5 py-1 rounded-[2px] bg-[#FFFFFF] hover:bg-[#F4F4F4] border border-[#E1DFDD] text-[#0078D4] font-medium shrink-0 ${FOCUS_RING}`}
+                      onClick={() => navigateTo("prs")}
+                      className={`text-[11px] text-[#0078D4] hover:underline flex items-center gap-1 font-medium ${FOCUS_RING}`}
                     >
-                      Board
+                      All PRs <ArrowRight className="w-3 h-3" aria-hidden="true" />
                     </button>
                   </div>
 
-                  <div className="mt-3">
-                    <div className="flex justify-between text-xs text-[#605E5C] mb-1">
-                      <span>
-                        {sprintStats.doneCount} of {sprintStats.total} completed
-                      </span>
-                      <span className="tabular-nums font-semibold text-[#252423]">
-                        {sprintStats.pct}%
-                      </span>
+                  <div className="flex-1 max-h-[280px] overflow-auto">
+                    <PrTable
+                      prs={
+                        dashPrTab === "review"
+                          ? visibleReviewPrs
+                          : visibleCreatedPrs
+                      }
+                      currentUserId={currentUserId}
+                      mode={dashPrTab}
+                    />
+                  </div>
+                </div>
+
+                {/* My Bugs Sorted by Status */}
+                <div className="col-span-6 bg-[#FFFFFF] border border-[#E1DFDD] rounded-[2px] flex flex-col min-h-0">
+                  <div className="px-3 py-2 bg-[#F8F8F8] border-b border-[#EAEAEA] flex items-center justify-between gap-2 shrink-0">
+                    <div>
+                      <h2 className="text-xs font-semibold text-[#252423]">
+                        My Bugs Sorted by Status ({myBugsSortedByStatus.length})
+                      </h2>
                     </div>
-                    <div
-                      role="progressbar"
-                      aria-valuenow={sprintStats.pct}
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                      className="h-1.5 bg-[#E1DFDD] rounded-full overflow-hidden"
+                    <button
+                      onClick={() => navigateTo("work")}
+                      className={`text-[11px] text-[#0078D4] hover:underline flex items-center gap-1 font-medium ${FOCUS_RING}`}
                     >
-                      <div
-                        className="h-full bg-[#0078D4] transition-all"
-                        style={{ width: `${sprintStats.pct}%` }}
-                      />
+                      All Work <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                    </button>
+                  </div>
+
+                  <div className="flex-1 max-h-[280px] overflow-auto">
+                    <WorkItemTable items={myBugsSortedByStatus} />
+                  </div>
+                </div>
+              </section>
+
+              {/* TIER 3: New & Active Query Bugs + Sprint I2 Tasks */}
+              <section className="grid grid-cols-12 gap-3 min-h-[300px]">
+                {/* New & Active Bugs from Daily Queries */}
+                <div className="col-span-6 bg-[#FFFFFF] border border-[#E1DFDD] rounded-[2px] flex flex-col min-h-0">
+                  <div className="px-3 py-2 bg-[#F8F8F8] border-b border-[#EAEAEA] flex items-center justify-between gap-2 shrink-0">
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-xs font-semibold text-[#252423]">
+                        New &amp; Active Bugs
+                      </h2>
+                      <div className="flex border border-[#E1DFDD] rounded-[2px] bg-[#FFFFFF] overflow-hidden">
+                        <button
+                          onClick={() => setDashQueryTab("hypercare")}
+                          className={`text-[11px] px-2 py-0.5 font-medium ${FOCUS_RING} ${
+                            dashQueryTab === "hypercare"
+                              ? "bg-[#0078D4] text-white"
+                              : "text-[#605E5C] hover:bg-[#F4F4F4]"
+                          }`}
+                        >
+                          Hypercare ({hypercareNewActive.length})
+                        </button>
+                        <button
+                          onClick={() => setDashQueryTab("integration")}
+                          className={`text-[11px] px-2 py-0.5 font-medium ${FOCUS_RING} ${
+                            dashQueryTab === "integration"
+                              ? "bg-[#0078D4] text-white"
+                              : "text-[#605E5C] hover:bg-[#F4F4F4]"
+                          }`}
+                        >
+                          I1 &amp; I2 ({integrationNewActive.length})
+                        </button>
+                      </div>
                     </div>
+                    <button
+                      onClick={() => navigateTo("queries")}
+                      className={`text-[11px] text-[#0078D4] hover:underline flex items-center gap-1 font-medium ${FOCUS_RING}`}
+                    >
+                      Queries <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                    </button>
                   </div>
 
-                  <div className="mt-2.5 flex items-center gap-1.5 flex-wrap">
-                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#EFF6FC] text-[#005A9E] border border-[#C7E0F4]">
-                      New {sprintStats.newCount}
-                    </span>
-                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#FFF4CE] text-[#8A5000] border border-[#F5DFA0]">
-                      Active {sprintStats.activeCount}
-                    </span>
-                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#DFF6DD] text-[#107C10] border border-[#BAE8B7]">
-                      Done {sprintStats.doneCount}
-                    </span>
+                  <div className="flex-1 max-h-[280px] overflow-auto">
+                    <WorkItemTable
+                      items={
+                        dashQueryTab === "hypercare"
+                          ? hypercareNewActive
+                          : integrationNewActive
+                      }
+                      showAssignee
+                    />
                   </div>
-                </section>
+                </div>
 
-                {/* Quiet Queue Summary List */}
-                <section className="bg-[#FFFFFF] border border-[#E1DFDD] rounded-[2px] flex-1 min-h-0 flex flex-col">
-                  <div className="px-3 py-2 bg-[#F8F8F8] border-b border-[#EAEAEA] shrink-0">
+                {/* Sprint Tasks & My Sprint Items */}
+                <div className="col-span-6 bg-[#FFFFFF] border border-[#E1DFDD] rounded-[2px] flex flex-col min-h-0">
+                  <div className="px-3 py-2 bg-[#F8F8F8] border-b border-[#EAEAEA] flex items-center justify-between gap-2 shrink-0">
                     <h2 className="text-xs font-semibold text-[#252423]">
-                      Focus Summary
+                      Sprint {AZURE_DEVOPS_CONFIG.team} Tasks &amp; My Items (
+                      {mySprintTasks.length > 0
+                        ? mySprintTasks.length
+                        : dailyTasks.length}
+                      )
                     </h2>
+                    <button
+                      onClick={() => navigateTo("sprint")}
+                      className={`text-[11px] text-[#0078D4] hover:underline flex items-center gap-1 font-medium ${FOCUS_RING}`}
+                    >
+                      Sprint Board{" "}
+                      <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                    </button>
                   </div>
 
-                  <div className="divide-y divide-[#EAEAEA] overflow-y-auto">
-                    {(
-                      [
-                        [
-                          "review",
-                          "PRs Needing My Review",
-                          "Included 3 repos",
-                          visibleReviewPrs.length,
-                        ],
-                        [
-                          "created",
-                          "PRs Raised by Me",
-                          "Included 3 repos",
-                          visibleCreatedPrs.length,
-                        ],
-                        [
-                          "tasks",
-                          "My Daily Tasks",
-                          "New & Active Tasks",
-                          dailyTasks.length,
-                        ],
-                        [
-                          "work",
-                          "Assigned Work Items",
-                          "Bugs, Stories, Features",
-                          workItems.length,
-                        ],
-                        [
-                          "queries",
-                          "Daily Queries",
-                          `${hypercareNewActiveCount} Hypercare · ${integrationNewActiveCount} I1/I2`,
-                          hypercareNewActiveCount + integrationNewActiveCount,
-                        ],
-                      ] as const
-                    ).map(([id, title, sub, count]) => (
-                      <button
-                        key={id}
-                        onClick={() => setFocusArea(id)}
-                        className={`w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left transition-colors ${FOCUS_RING} ${
-                          focusArea === id
-                            ? "bg-[#EFF6FC] border-l-2 border-l-[#0078D4]"
-                            : "hover:bg-[#F8F8F8]"
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <div className="text-xs font-medium text-[#252423] truncate">
-                            {title}
-                          </div>
-                          <div className="text-[11px] text-[#605E5C] truncate">
-                            {sub}
-                          </div>
-                        </div>
-                        <span className="text-sm font-semibold tabular-nums text-[#0078D4] shrink-0">
-                          {count}
-                        </span>
-                      </button>
+                  <div className="flex-1 max-h-[280px] overflow-auto p-2 grid grid-cols-2 gap-1.5 content-start bg-[#F8F8F8]/50">
+                    {(mySprintTasks.length > 0
+                      ? mySprintTasks
+                      : dailyTasks
+                    ).map((item) => (
+                      <KanbanCard key={`sp-t-${item.id}`} item={item} />
                     ))}
+                    {mySprintTasks.length === 0 && dailyTasks.length === 0 && (
+                      <div className="col-span-2 py-10 text-center text-xs text-[#605E5C]">
+                        No sprint tasks assigned to you.
+                      </div>
+                    )}
                   </div>
-                </section>
-              </aside>
-            </div>
+                </div>
+              </section>
+            </>
           )}
 
           {activeSection === "prs" && (
-            <div className="flex-1 min-h-0 flex flex-col gap-2">
+            <div className="flex-1 min-h-0 flex flex-col gap-2.5">
               <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
                 <span className="text-xs font-medium text-[#605E5C] mr-1">
                   Repositories:
@@ -1049,9 +1124,7 @@ export default function App() {
                     active={repoFilter === repo}
                     onClick={() => setRepoFilter(repo)}
                     label={repo}
-                    icon={
-                      <FolderGit2 className="w-3 h-3" aria-hidden="true" />
-                    }
+                    icon={<FolderGit2 className="w-3 h-3" aria-hidden="true" />}
                   />
                 ))}
                 <FilterChip
@@ -1061,7 +1134,7 @@ export default function App() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5 flex-1 min-h-0">
+              <div className="grid grid-cols-2 gap-3 flex-1 min-h-0">
                 <div className="bg-[#FFFFFF] border border-[#E1DFDD] rounded-[2px] flex flex-col min-h-0">
                   <div className="px-3 py-2 bg-[#F8F8F8] border-b border-[#EAEAEA] text-xs font-semibold text-[#252423] shrink-0">
                     Raised by Me ({visibleCreatedPrs.length})
@@ -1092,7 +1165,7 @@ export default function App() {
           )}
 
           {activeSection === "queries" && (
-            <div className="flex-1 min-h-0 flex flex-col gap-2">
+            <div className="flex-1 min-h-0 flex flex-col gap-2.5">
               <div className="flex items-center gap-1.5 shrink-0">
                 <span className="text-xs font-medium text-[#605E5C] mr-1">
                   State:
@@ -1109,7 +1182,7 @@ export default function App() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5 flex-1 min-h-0">
+              <div className="grid grid-cols-2 gap-3 flex-1 min-h-0">
                 <div className="bg-[#FFFFFF] border border-[#E1DFDD] rounded-[2px] flex flex-col min-h-0">
                   <div className="px-3 py-2 bg-[#F8F8F8] border-b border-[#EAEAEA] flex items-center justify-between gap-2 shrink-0">
                     <div className="min-w-0">
@@ -1166,7 +1239,7 @@ export default function App() {
           )}
 
           {activeSection === "work" && (
-            <div className="grid grid-cols-2 gap-2.5 flex-1 min-h-0">
+            <div className="grid grid-cols-2 gap-3 flex-1 min-h-0">
               <div className="bg-[#FFFFFF] border border-[#E1DFDD] rounded-[2px] flex flex-col min-h-0">
                 <div className="px-3 py-2 bg-[#F8F8F8] border-b border-[#EAEAEA] shrink-0">
                   <div className="text-xs font-semibold text-[#252423]">
@@ -1201,7 +1274,7 @@ export default function App() {
                 <div className="px-3 py-2 bg-[#F8F8F8] border-b border-[#EAEAEA] flex items-center justify-between gap-2 shrink-0 flex-wrap">
                   <div>
                     <div className="text-xs font-semibold text-[#252423]">
-                      Assigned Work Items ({visibleWorkItems.length})
+                      Assigned Bugs &amp; Work Items ({visibleWorkItems.length})
                     </div>
                     <div className="text-[11px] text-[#605E5C]">
                       Bugs, Features, User Stories (Tasks excluded)
@@ -1231,7 +1304,7 @@ export default function App() {
           )}
 
           {activeSection === "sprint" && (
-            <div className="flex-1 min-h-0 flex flex-col gap-2">
+            <div className="flex-1 min-h-0 flex flex-col gap-2.5">
               <div className="bg-[#F8F8F8] border border-[#E1DFDD] rounded-[2px] px-3 py-2 flex items-center justify-between gap-3 shrink-0 flex-wrap">
                 <div>
                   <div className="text-sm font-semibold text-[#252423]">
@@ -1249,12 +1322,12 @@ export default function App() {
                   <FilterChip
                     active={sprintOnlyMine}
                     onClick={() => setSprintOnlyMine((v) => !v)}
-                    label={`Assigned to Me (${sprintStats.myCount})`}
+                    label={`Assigned to Me (${mySprintTasks.length})`}
                   />
                   <FilterChip
                     active={sprintStateFilter === "ALL"}
                     onClick={() => setSprintStateFilter("ALL")}
-                    label={`All (${sprintStats.total})`}
+                    label={`All (${sprintStateSummary.total})`}
                   />
                   <FilterChip
                     active={sprintStateFilter === "NEW_ACTIVE"}
@@ -1350,7 +1423,9 @@ export default function App() {
 
             <p className="mt-2.5 text-xs text-[#605E5C] leading-relaxed">
               Your Personal Access Token is stored{" "}
-              <strong className="text-[#252423]">only in your browser&apos;s localStorage</strong>{" "}
+              <strong className="text-[#252423]">
+                only in your browser&apos;s localStorage
+              </strong>{" "}
               on this device and is never included in the deployed bundle.
             </p>
 
@@ -1400,6 +1475,150 @@ export default function App() {
         </div>
       )}
     </div>
+  );
+}
+
+function DonutProgress({
+  percent,
+  newCount,
+  activeCount,
+  doneCount,
+  total,
+}: {
+  percent: number;
+  newCount: number;
+  activeCount: number;
+  doneCount: number;
+  total: number;
+}) {
+  const r = 30;
+  const c = 2 * Math.PI * r;
+  const safeTotal = total || 1;
+  const doneLen = (doneCount / safeTotal) * c;
+  const activeLen = (activeCount / safeTotal) * c;
+  const newLen = (newCount / safeTotal) * c;
+
+  return (
+    <div className="relative h-20 w-20 shrink-0 flex items-center justify-center">
+      <svg className="h-20 w-20 -rotate-90" viewBox="0 0 80 80" aria-hidden="true">
+        <circle
+          cx="40"
+          cy="40"
+          r={r}
+          fill="none"
+          stroke="#E1DFDD"
+          strokeWidth="8"
+        />
+        <circle
+          cx="40"
+          cy="40"
+          r={r}
+          fill="none"
+          stroke="#107C10"
+          strokeWidth="8"
+          strokeDasharray={`${doneLen} ${c}`}
+          strokeDashoffset={0}
+        />
+        <circle
+          cx="40"
+          cy="40"
+          r={r}
+          fill="none"
+          stroke="#F2C811"
+          strokeWidth="8"
+          strokeDasharray={`${activeLen} ${c}`}
+          strokeDashoffset={-doneLen}
+        />
+        <circle
+          cx="40"
+          cy="40"
+          r={r}
+          fill="none"
+          stroke="#0078D4"
+          strokeWidth="8"
+          strokeDasharray={`${newLen} ${c}`}
+          strokeDashoffset={-(doneLen + activeLen)}
+        />
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center">
+        <span className="text-sm font-semibold text-[#252423] tabular-nums">
+          {percent}%
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function LegendDot({ color, label }: { color: string; label: string }) {
+  return (
+    <span className="inline-flex items-center gap-1">
+      <span className={`h-2 w-2 rounded-full ${color}`} aria-hidden="true" />
+      <span>{label}</span>
+    </span>
+  );
+}
+
+function StateProgressBar({
+  label,
+  summary,
+}: {
+  label: string;
+  summary: ReturnType<typeof summarizeStates>;
+}) {
+  const total = summary.total || 1;
+  const pctNew = (summary.newCount / total) * 100;
+  const pctActive =
+    ((summary.activeCount + summary.inProgressOther) / total) * 100;
+  const pctDone = (summary.doneCount / total) * 100;
+
+  return (
+    <div>
+      <div className="flex justify-between text-[11px] mb-0.5">
+        <span className="font-medium text-[#252423]">{label}</span>
+        <span className="text-[#605E5C] tabular-nums">{summary.total}</span>
+      </div>
+      <div className="h-2 bg-[#E1DFDD] rounded-[2px] overflow-hidden flex">
+        <div
+          style={{ width: `${pctDone}%` }}
+          className="bg-[#107C10]"
+          title={`Done: ${summary.doneCount}`}
+        />
+        <div
+          style={{ width: `${pctActive}%` }}
+          className="bg-[#F2C811]"
+          title={`Active/Other: ${summary.activeCount + summary.inProgressOther}`}
+        />
+        <div
+          style={{ width: `${pctNew}%` }}
+          className="bg-[#0078D4]"
+          title={`New: ${summary.newCount}`}
+        />
+      </div>
+    </div>
+  );
+}
+
+function ActionTile({
+  label,
+  value,
+  accent,
+  onClick,
+}: {
+  label: string;
+  value: number;
+  accent: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className={`text-left bg-[#FFFFFF] hover:bg-[#F4F4F4] border border-[#E1DFDD] rounded-[2px] px-2.5 py-1.5 transition-colors ${FOCUS_RING}`}
+    >
+      <div className={`text-base font-semibold tabular-nums leading-tight ${accent}`}>
+        {value}
+      </div>
+      <div className="text-[11px] text-[#605E5C] truncate">{label}</div>
+    </button>
   );
 }
 
@@ -1576,7 +1795,7 @@ function WorkItemTable({
           <th className="py-1.5 px-2.5 font-semibold w-16">ID</th>
           <th className="py-1.5 px-2 font-semibold w-24">Type</th>
           <th className="py-1.5 px-2 font-semibold">Title</th>
-          <th className="py-1.5 px-2 font-semibold w-24">State</th>
+          <th className="py-1.5 px-2 font-semibold w-28">State</th>
           {showAssignee && (
             <th className="py-1.5 px-2 font-semibold w-32">Assigned To</th>
           )}
