@@ -122,8 +122,15 @@ export interface PullRequest {
   url: string;
 }
 
+export interface PullRequestAlertInfo {
+  hasFailingBuild: boolean;
+  failingLabels: string[];
+  activeCommentCount: number;
+}
+
 export interface ProjectPullRequest extends PullRequest {
   projectName: string;
+  alert?: PullRequestAlertInfo;
 }
 
 export interface Pipeline {

@@ -85,8 +85,96 @@ export async function getMyActivePullRequests(
   const sortNewest = (a: ProjectPullRequest, b: ProjectPullRequest) =>
     new Date(b.creationDate).getTime() - new Date(a.creationDate).getTime();
 
+  const createdSorted = createdLists.flat().sort(sortNewest);
+  const createdWithAlerts = await enrichRaisedPrAlerts(createdSorted, pat);
+
   return {
-    createdByMe: createdLists.flat().sort(sortNewest),
+    createdByMe: createdWithAlerts,
     needsMyReview: reviewLists.flat().sort(sortNewest),
   };
+}
+
+interface PrThread {
+  status?: string;
+  comments?: Array<{ commentType?: string }>;
+}
+
+interface PrStatus {
+  state?: string;
+  context?: { name?: string };
+}
+
+interface PolicyEvaluation {
+  status?: string;
+  configuration?: { type?: { displayName?: string } };
+}
+
+async function enrichRaisedPrAlerts(
+  prs: ProjectPullRequest[],
+  pat?: string,
+): Promise<ProjectPullRequest[]> {
+  return Promise.all(
+    prs.slice(0, 15).map(async (pr) => {
+      const repoId = pr.repository?.id;
+      const projectId = pr.repository?.project?.id;
+      if (!repoId) return pr;
+
+      const [threadsRes, statusesRes, policyRes] = await Promise.allSettled([
+        azureRequest<AzureListResponse<PrThread>>(
+          `/git/repositories/${repoId}/pullRequests/${pr.pullRequestId}/threads`,
+          { pat, config: { project: pr.projectName } },
+        ),
+        azureRequest<AzureListResponse<PrStatus>>(
+          `/git/repositories/${repoId}/pullRequests/${pr.pullRequestId}/statuses`,
+          { pat, config: { project: pr.projectName } },
+        ),
+        projectId
+          ? azureRequest<AzureListResponse<PolicyEvaluation>>(
+              `/policy/evaluations?artifactId=${encodeURIComponent(
+                `vstfs:///CodeReview/CodeReviewId/${projectId}/${pr.pullRequestId}`,
+              )}&api-version=7.1-preview.1`,
+              { pat, config: { project: pr.projectName } },
+            )
+          : Promise.resolve({ count: 0, value: [] as PolicyEvaluation[] }),
+      ]);
+
+      const failingLabels: string[] = [];
+
+      if (statusesRes.status === 'fulfilled') {
+        for (const s of statusesRes.value.value) {
+          if (s.state === 'failed' || s.state === 'error') {
+            failingLabels.push(s.context?.name ?? 'Pipeline failed');
+          }
+        }
+      }
+
+      if (policyRes.status === 'fulfilled') {
+        for (const p of policyRes.value.value) {
+          if (p.status === 'rejected' || p.status === 'broken') {
+            failingLabels.push(
+              `${p.configuration?.type?.displayName ?? 'Build'} failed`,
+            );
+          }
+        }
+      }
+
+      let activeCommentCount = 0;
+      if (threadsRes.status === 'fulfilled') {
+        activeCommentCount = threadsRes.value.value.filter(
+          (t) =>
+            t.status === 'active' &&
+            (t.comments ?? []).some((c) => c.commentType === 'text'),
+        ).length;
+      }
+
+      return {
+        ...pr,
+        alert: {
+          hasFailingBuild: failingLabels.length > 0,
+          failingLabels: Array.from(new Set(failingLabels)),
+          activeCommentCount,
+        },
+      };
+    }),
+  ).then((enriched) => [...enriched, ...prs.slice(15)]);
 }

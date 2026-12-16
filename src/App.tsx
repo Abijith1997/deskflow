@@ -4,7 +4,9 @@ import {
   ArrowRight,
   CalendarRange,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   ExternalLink,
   FileSearch,
   FolderGit2,
@@ -15,12 +17,14 @@ import {
   LayoutDashboard,
   ListChecks,
   LogOut,
+  MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
   Search,
   Table2,
   UserCheck,
+  XCircle,
 } from "lucide-react";
 import {
   clearAzurePat,
@@ -241,6 +245,7 @@ export default function App() {
   // Interactive filters
   const [repoFilter, setRepoFilter] = useState<RepoFilter>("INCLUDED_3");
   const [dashPrTab, setDashPrTab] = useState<"review" | "created">("review");
+  const [prPanelOpen, setPrPanelOpen] = useState(false);
   const [dashQueryTab, setDashQueryTab] = useState<"hypercare" | "integration">(
     "hypercare",
   );
@@ -444,6 +449,20 @@ export default function App() {
     () => filterPrsByRepo(reviewPrs),
     [reviewPrs, filterPrsByRepo],
   );
+
+  const raisedPrAlerts = useMemo(() => {
+    let failingBuilds = 0;
+    let prsWithComments = 0;
+    let totalComments = 0;
+    for (const pr of visibleCreatedPrs) {
+      if (pr.alert?.hasFailingBuild) failingBuilds += 1;
+      if ((pr.alert?.activeCommentCount ?? 0) > 0) {
+        prsWithComments += 1;
+        totalComments += pr.alert?.activeCommentCount ?? 0;
+      }
+    }
+    return { failingBuilds, prsWithComments, totalComments };
+  }, [visibleCreatedPrs]);
 
   // My bugs sorted by status (New -> Active -> Development -> BAT Completed -> ...)
   const myBugsSortedByStatus = useMemo(() => {
@@ -909,22 +928,27 @@ export default function App() {
 
                 {/* Card 3: Quick Action Summary */}
                 <div className="col-span-4 bg-[#F8F8F8] border border-[#E1DFDD] rounded-[2px] p-3 flex flex-col justify-between">
-                  <div className="text-[11px] font-semibold uppercase tracking-wide text-[#605E5C]">
-                    Attention Queue
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-[#605E5C]">
+                      Attention Queue
+                    </span>
+                    {(raisedPrAlerts.failingBuilds > 0 ||
+                      raisedPrAlerts.totalComments > 0) && (
+                      <button
+                        onClick={() => {
+                          setDashPrTab("created");
+                          setPrPanelOpen(true);
+                        }}
+                        className={`inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded-full bg-[#FDE7E9] text-[#A4262C] border border-[#F1BBBC] font-medium ${FOCUS_RING}`}
+                      >
+                        <AlertCircle className="w-3 h-3" aria-hidden="true" />
+                        {raisedPrAlerts.failingBuilds > 0
+                          ? `${raisedPrAlerts.failingBuilds} PR build failing`
+                          : `${raisedPrAlerts.totalComments} PR comments`}
+                      </button>
+                    )}
                   </div>
                   <div className="grid grid-cols-2 gap-1.5 mt-2">
-                    <ActionTile
-                      label="PRs to Review"
-                      value={visibleReviewPrs.length}
-                      accent="text-[#CA5010]"
-                      onClick={() => navigateTo("prs")}
-                    />
-                    <ActionTile
-                      label="PRs Raised"
-                      value={visibleCreatedPrs.length}
-                      accent="text-[#0078D4]"
-                      onClick={() => navigateTo("prs")}
-                    />
                     <ActionTile
                       label="My Bugs"
                       value={myBugsSortedByStatus.length}
@@ -939,71 +963,45 @@ export default function App() {
                       accent="text-[#107C10]"
                       onClick={() => navigateTo("queries")}
                     />
+                    <ActionTile
+                      label="PRs to Review"
+                      value={visibleReviewPrs.length}
+                      accent="text-[#CA5010]"
+                      onClick={() => {
+                        setDashPrTab("review");
+                        setPrPanelOpen(true);
+                      }}
+                    />
+                    <ActionTile
+                      label="PRs Raised (Alerts)"
+                      value={
+                        raisedPrAlerts.failingBuilds +
+                        raisedPrAlerts.prsWithComments
+                      }
+                      accent={
+                        raisedPrAlerts.failingBuilds +
+                          raisedPrAlerts.prsWithComments >
+                        0
+                          ? "text-[#D13438]"
+                          : "text-[#0078D4]"
+                      }
+                      onClick={() => {
+                        setDashPrTab("created");
+                        setPrPanelOpen(true);
+                      }}
+                    />
                   </div>
                 </div>
               </section>
 
-              {/* TIER 2: Pull Requests + My Bugs Sorted by Status */}
+              {/* TIER 2 (Priority): My Bugs Sorted by Status + New & Active Query Bugs */}
               <section className="grid grid-cols-12 gap-3 min-h-[300px]">
-                {/* Pull Requests */}
-                <div className="col-span-6 bg-[#FFFFFF] border border-[#E1DFDD] rounded-[2px] flex flex-col min-h-0">
-                  <div className="px-3 py-2 bg-[#F8F8F8] border-b border-[#EAEAEA] flex items-center justify-between gap-2 shrink-0">
-                    <div className="flex items-center gap-2">
-                      <h2 className="text-xs font-semibold text-[#252423]">
-                        Pull Requests
-                      </h2>
-                      <div className="flex border border-[#E1DFDD] rounded-[2px] bg-[#FFFFFF] overflow-hidden">
-                        <button
-                          onClick={() => setDashPrTab("review")}
-                          className={`text-[11px] px-2 py-0.5 font-medium ${FOCUS_RING} ${
-                            dashPrTab === "review"
-                              ? "bg-[#0078D4] text-white"
-                              : "text-[#605E5C] hover:bg-[#F4F4F4]"
-                          }`}
-                        >
-                          Needs Review ({visibleReviewPrs.length})
-                        </button>
-                        <button
-                          onClick={() => setDashPrTab("created")}
-                          className={`text-[11px] px-2 py-0.5 font-medium ${FOCUS_RING} ${
-                            dashPrTab === "created"
-                              ? "bg-[#0078D4] text-white"
-                              : "text-[#605E5C] hover:bg-[#F4F4F4]"
-                          }`}
-                        >
-                          Raised ({visibleCreatedPrs.length})
-                        </button>
-                      </div>
-                    </div>
-                    <button
-                      onClick={() => navigateTo("prs")}
-                      className={`text-[11px] text-[#0078D4] hover:underline flex items-center gap-1 font-medium ${FOCUS_RING}`}
-                    >
-                      All PRs <ArrowRight className="w-3 h-3" aria-hidden="true" />
-                    </button>
-                  </div>
-
-                  <div className="flex-1 max-h-[280px] overflow-auto">
-                    <PrTable
-                      prs={
-                        dashPrTab === "review"
-                          ? visibleReviewPrs
-                          : visibleCreatedPrs
-                      }
-                      currentUserId={currentUserId}
-                      mode={dashPrTab}
-                    />
-                  </div>
-                </div>
-
                 {/* My Bugs Sorted by Status */}
                 <div className="col-span-6 bg-[#FFFFFF] border border-[#E1DFDD] rounded-[2px] flex flex-col min-h-0">
                   <div className="px-3 py-2 bg-[#F8F8F8] border-b border-[#EAEAEA] flex items-center justify-between gap-2 shrink-0">
-                    <div>
-                      <h2 className="text-xs font-semibold text-[#252423]">
-                        My Bugs Sorted by Status ({myBugsSortedByStatus.length})
-                      </h2>
-                    </div>
+                    <h2 className="text-xs font-semibold text-[#252423]">
+                      My Bugs Sorted by Status ({myBugsSortedByStatus.length})
+                    </h2>
                     <button
                       onClick={() => navigateTo("work")}
                       className={`text-[11px] text-[#0078D4] hover:underline flex items-center gap-1 font-medium ${FOCUS_RING}`}
@@ -1012,20 +1010,17 @@ export default function App() {
                     </button>
                   </div>
 
-                  <div className="flex-1 max-h-[280px] overflow-auto">
+                  <div className="flex-1 max-h-[300px] overflow-auto">
                     <WorkItemTable items={myBugsSortedByStatus} />
                   </div>
                 </div>
-              </section>
 
-              {/* TIER 3: New & Active Query Bugs + Sprint I2 Tasks */}
-              <section className="grid grid-cols-12 gap-3 min-h-[300px]">
                 {/* New & Active Bugs from Daily Queries */}
                 <div className="col-span-6 bg-[#FFFFFF] border border-[#E1DFDD] rounded-[2px] flex flex-col min-h-0">
                   <div className="px-3 py-2 bg-[#F8F8F8] border-b border-[#EAEAEA] flex items-center justify-between gap-2 shrink-0">
                     <div className="flex items-center gap-2">
                       <h2 className="text-xs font-semibold text-[#252423]">
-                        New &amp; Active Bugs
+                        New &amp; Active Bugs (Queries)
                       </h2>
                       <div className="flex border border-[#E1DFDD] rounded-[2px] bg-[#FFFFFF] overflow-hidden">
                         <button
@@ -1058,7 +1053,7 @@ export default function App() {
                     </button>
                   </div>
 
-                  <div className="flex-1 max-h-[280px] overflow-auto">
+                  <div className="flex-1 max-h-[300px] overflow-auto">
                     <WorkItemTable
                       items={
                         dashQueryTab === "hypercare"
@@ -1069,40 +1064,134 @@ export default function App() {
                     />
                   </div>
                 </div>
+              </section>
 
-                {/* Sprint Tasks & My Sprint Items */}
-                <div className="col-span-6 bg-[#FFFFFF] border border-[#E1DFDD] rounded-[2px] flex flex-col min-h-0">
-                  <div className="px-3 py-2 bg-[#F8F8F8] border-b border-[#EAEAEA] flex items-center justify-between gap-2 shrink-0">
-                    <h2 className="text-xs font-semibold text-[#252423]">
-                      Sprint {AZURE_DEVOPS_CONFIG.team} Tasks &amp; My Items (
-                      {mySprintTasks.length > 0
-                        ? mySprintTasks.length
-                        : dailyTasks.length}
-                      )
-                    </h2>
+              {/* TIER 3: Sprint Tasks & My Sprint Items */}
+              <section className="bg-[#FFFFFF] border border-[#E1DFDD] rounded-[2px] flex flex-col shrink-0">
+                <div className="px-3 py-2 bg-[#F8F8F8] border-b border-[#EAEAEA] flex items-center justify-between gap-2 shrink-0">
+                  <h2 className="text-xs font-semibold text-[#252423]">
+                    Sprint {AZURE_DEVOPS_CONFIG.team} Tasks &amp; My Items (
+                    {mySprintTasks.length > 0
+                      ? mySprintTasks.length
+                      : dailyTasks.length}
+                    )
+                  </h2>
+                  <button
+                    onClick={() => navigateTo("sprint")}
+                    className={`text-[11px] text-[#0078D4] hover:underline flex items-center gap-1 font-medium ${FOCUS_RING}`}
+                  >
+                    Sprint Board{" "}
+                    <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                  </button>
+                </div>
+
+                <div className="max-h-[240px] overflow-auto p-2.5 grid grid-cols-3 gap-2 content-start bg-[#F8F8F8]/50">
+                  {(mySprintTasks.length > 0
+                    ? mySprintTasks
+                    : dailyTasks
+                  ).map((item) => (
+                    <KanbanCard key={`sp-t-${item.id}`} item={item} />
+                  ))}
+                  {mySprintTasks.length === 0 && dailyTasks.length === 0 && (
+                    <div className="col-span-3 py-8 text-center text-xs text-[#605E5C]">
+                      No sprint tasks assigned to you.
+                    </div>
+                  )}
+                </div>
+              </section>
+
+              {/* TIER 4: Collapsible Pull Requests Window Below */}
+              <section className="bg-[#FFFFFF] border border-[#E1DFDD] rounded-[2px] flex flex-col shrink-0">
+                <div className="px-3 py-2 bg-[#F8F8F8] flex items-center justify-between gap-2 flex-wrap">
+                  <button
+                    onClick={() => setPrPanelOpen((v) => !v)}
+                    aria-expanded={prPanelOpen}
+                    className={`flex items-center gap-2 text-left ${FOCUS_RING}`}
+                  >
+                    {prPanelOpen ? (
+                      <ChevronUp
+                        className="w-4 h-4 text-[#605E5C]"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <ChevronDown
+                        className="w-4 h-4 text-[#605E5C]"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <GitPullRequest
+                      className="w-3.5 h-3.5 text-[#0078D4]"
+                      aria-hidden="true"
+                    />
+                    <span className="text-xs font-semibold text-[#252423]">
+                      Pull Requests
+                    </span>
+                    <span className="text-[11px] text-[#605E5C]">
+                      ({visibleReviewPrs.length} to review ·{" "}
+                      {visibleCreatedPrs.length} raised)
+                    </span>
+                    {raisedPrAlerts.failingBuilds > 0 && (
+                      <span className="inline-flex items-center gap-1 text-[11px] px-1.5 py-0.2 rounded-full bg-[#FDE7E9] text-[#A4262C] border border-[#F1BBBC] font-medium">
+                        <XCircle className="w-3 h-3" aria-hidden="true" />
+                        {raisedPrAlerts.failingBuilds} build failing
+                      </span>
+                    )}
+                    {raisedPrAlerts.totalComments > 0 && (
+                      <span className="inline-flex items-center gap-1 text-[11px] px-1.5 py-0.2 rounded-full bg-[#FFF4CE] text-[#8A5000] border border-[#F5DFA0] font-medium">
+                        <MessageSquare className="w-3 h-3" aria-hidden="true" />
+                        {raisedPrAlerts.totalComments} active comments
+                      </span>
+                    )}
+                  </button>
+
+                  <div className="flex items-center gap-2">
+                    {prPanelOpen && (
+                      <div className="flex border border-[#E1DFDD] rounded-[2px] bg-[#FFFFFF] overflow-hidden">
+                        <button
+                          onClick={() => setDashPrTab("review")}
+                          className={`text-[11px] px-2 py-0.5 font-medium ${FOCUS_RING} ${
+                            dashPrTab === "review"
+                              ? "bg-[#0078D4] text-white"
+                              : "text-[#605E5C] hover:bg-[#F4F4F4]"
+                          }`}
+                        >
+                          Needs Review ({visibleReviewPrs.length})
+                        </button>
+                        <button
+                          onClick={() => setDashPrTab("created")}
+                          className={`text-[11px] px-2 py-0.5 font-medium ${FOCUS_RING} ${
+                            dashPrTab === "created"
+                              ? "bg-[#0078D4] text-white"
+                              : "text-[#605E5C] hover:bg-[#F4F4F4]"
+                          }`}
+                        >
+                          Raised ({visibleCreatedPrs.length})
+                        </button>
+                      </div>
+                    )}
                     <button
-                      onClick={() => navigateTo("sprint")}
+                      onClick={() => navigateTo("prs")}
                       className={`text-[11px] text-[#0078D4] hover:underline flex items-center gap-1 font-medium ${FOCUS_RING}`}
                     >
-                      Sprint Board{" "}
+                      All PRs{" "}
                       <ArrowRight className="w-3 h-3" aria-hidden="true" />
                     </button>
                   </div>
-
-                  <div className="flex-1 max-h-[280px] overflow-auto p-2 grid grid-cols-2 gap-1.5 content-start bg-[#F8F8F8]/50">
-                    {(mySprintTasks.length > 0
-                      ? mySprintTasks
-                      : dailyTasks
-                    ).map((item) => (
-                      <KanbanCard key={`sp-t-${item.id}`} item={item} />
-                    ))}
-                    {mySprintTasks.length === 0 && dailyTasks.length === 0 && (
-                      <div className="col-span-2 py-10 text-center text-xs text-[#605E5C]">
-                        No sprint tasks assigned to you.
-                      </div>
-                    )}
-                  </div>
                 </div>
+
+                {prPanelOpen && (
+                  <div className="border-t border-[#EAEAEA] max-h-[280px] overflow-auto">
+                    <PrTable
+                      prs={
+                        dashPrTab === "review"
+                          ? visibleReviewPrs
+                          : visibleCreatedPrs
+                      }
+                      currentUserId={currentUserId}
+                      mode={dashPrTab}
+                    />
+                  </div>
+                )}
               </section>
             </>
           )}
@@ -1732,16 +1821,33 @@ function PrTable({
               </td>
               <td className="py-1.5 px-2 align-top">
                 {mode === "created" ? (
-                  <span
-                    className={`inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded-full border ${
-                      approvedCount > 0
-                        ? "bg-[#DFF6DD] text-[#107C10] border-[#BAE8B7]"
-                        : "bg-[#F4F4F4] text-[#605E5C] border-[#E1DFDD]"
-                    }`}
-                  >
-                    <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
-                    {approvedCount}
-                  </span>
+                  <div className="flex items-center gap-1 flex-wrap">
+                    <span
+                      className={`inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded-full border ${
+                        approvedCount > 0
+                          ? "bg-[#DFF6DD] text-[#107C10] border-[#BAE8B7]"
+                          : "bg-[#F4F4F4] text-[#605E5C] border-[#E1DFDD]"
+                      }`}
+                    >
+                      <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
+                      {approvedCount}
+                    </span>
+                    {pr.alert?.hasFailingBuild && (
+                      <span
+                        title={pr.alert.failingLabels.join(", ")}
+                        className="inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded-full bg-[#FDE7E9] text-[#A4262C] border border-[#F1BBBC] font-medium"
+                      >
+                        <XCircle className="w-3 h-3" aria-hidden="true" />
+                        Build
+                      </span>
+                    )}
+                    {(pr.alert?.activeCommentCount ?? 0) > 0 && (
+                      <span className="inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded-full bg-[#FFF4CE] text-[#8A5000] border border-[#F5DFA0] font-medium">
+                        <MessageSquare className="w-3 h-3" aria-hidden="true" />
+                        {pr.alert?.activeCommentCount}
+                      </span>
+                    )}
+                  </div>
                 ) : (
                   myReviewer && (
                     <span
