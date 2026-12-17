@@ -51,7 +51,6 @@ import {
 import {
   getCurrentSprint,
   getMyActiveWorkItems,
-  getMyDailyTasks,
   getSprintWorkItems,
   runSavedQuery,
 } from "./integrations/azure-devops/services/work-items.service";
@@ -260,7 +259,6 @@ export default function App() {
 
   const [createdPrs, setCreatedPrs] = useState<ProjectPullRequest[]>([]);
   const [reviewPrs, setReviewPrs] = useState<ProjectPullRequest[]>([]);
-  const [dailyTasks, setDailyTasks] = useState<WorkItem[]>([]);
   const [workItems, setWorkItems] = useState<WorkItem[]>([]);
   const [hypercareQuery, setHypercareQuery] = useState<SavedQueryData | null>(
     null,
@@ -321,14 +319,12 @@ export default function App() {
 
       const [
         prsRes,
-        tasksRes,
         itemsRes,
         hypercareRes,
         integrationRes,
         sprintRes,
       ] = await Promise.allSettled([
         getMyActivePullRequests(user.id),
-        getMyDailyTasks(50),
         getMyActiveWorkItems(50),
         runSavedQuery(DAILY_QUERY_IDS.hypercareBugs),
         runSavedQuery(DAILY_QUERY_IDS.integrationBugs),
@@ -342,12 +338,6 @@ export default function App() {
         setReviewPrs(prsRes.value.needsMyReview);
       } else {
         errors.push(`PRs: ${prsRes.reason?.message ?? "failed"}`);
-      }
-
-      if (tasksRes.status === "fulfilled") {
-        setDailyTasks(tasksRes.value);
-      } else {
-        errors.push(`Daily tasks: ${tasksRes.reason?.message ?? "failed"}`);
       }
 
       if (itemsRes.status === "fulfilled") {
@@ -380,7 +370,11 @@ export default function App() {
               sprintRes.value.id,
               AZURE_DEVOPS_CONFIG.team,
             );
-            setSprintItems(sItems);
+            setSprintItems(
+              sItems.filter(
+                (i) => getFieldString(i, "System.WorkItemType") !== "Task",
+              ),
+            );
           } catch (err) {
             errors.push(
               `Sprint items: ${err instanceof Error ? err.message : "failed"}`,
@@ -434,7 +428,6 @@ export default function App() {
     setShowPatModal(true);
     setCreatedPrs([]);
     setReviewPrs([]);
-    setDailyTasks([]);
     setWorkItems([]);
     setHypercareQuery(null);
     setIntegrationQuery(null);
@@ -606,8 +599,8 @@ export default function App() {
     [sprintItems],
   );
   const myWorkStateSummary = useMemo(
-    () => summarizeStates([...dailyTasks, ...workItems]),
-    [dailyTasks, workItems],
+    () => summarizeStates(workItems),
+    [workItems],
   );
   const queryBugsStateSummary = useMemo(
     () =>
@@ -744,7 +737,7 @@ export default function App() {
       id: "work",
       label: "My Work & Bugs",
       icon: <ListChecks className="w-4 h-4 shrink-0" aria-hidden="true" />,
-      badge: dailyTasks.length + workItems.length,
+      badge: workItems.length,
     },
     {
       id: "sprint",
@@ -1167,15 +1160,12 @@ export default function App() {
                 </div>
               </section>
 
-              {/* TIER 3: Sprint Tasks & My Sprint Items */}
+              {/* TIER 3: Sprint Bugs, Features & Stories */}
               <section className="bg-[#FFFFFF] border border-[#E1DFDD] rounded-[2px] flex flex-col shrink-0">
                 <div className="px-3 py-2 bg-[#F8F8F8] border-b border-[#EAEAEA] flex items-center justify-between gap-2 shrink-0">
                   <h2 className="text-xs font-semibold text-[#252423]">
-                    Sprint {AZURE_DEVOPS_CONFIG.team} Tasks &amp; My Items (
-                    {mySprintTasks.length > 0
-                      ? mySprintTasks.length
-                      : dailyTasks.length}
-                    )
+                    Sprint {AZURE_DEVOPS_CONFIG.team} · My Items (
+                    {mySprintTasks.length})
                   </h2>
                   <button
                     onClick={() => navigateTo("sprint")}
@@ -1187,15 +1177,12 @@ export default function App() {
                 </div>
 
                 <div className="max-h-[240px] overflow-auto p-2.5 grid grid-cols-3 gap-2 content-start bg-[#F8F8F8]/50">
-                  {(mySprintTasks.length > 0
-                    ? mySprintTasks
-                    : dailyTasks
-                  ).map((item) => (
+                  {mySprintTasks.map((item) => (
                     <KanbanCard key={`sp-t-${item.id}`} item={item} />
                   ))}
-                  {mySprintTasks.length === 0 && dailyTasks.length === 0 && (
+                  {mySprintTasks.length === 0 && (
                     <div className="col-span-3 py-8 text-center text-xs text-[#605E5C]">
-                      No sprint tasks assigned to you.
+                      No sprint bugs, features, or stories assigned to you.
                     </div>
                   )}
                 </div>
@@ -1462,66 +1449,34 @@ export default function App() {
           )}
 
           {activeSection === "work" && (
-            <div className="grid grid-cols-2 gap-3 flex-1 min-h-0">
-              <div className="bg-[#FFFFFF] border border-[#E1DFDD] rounded-[2px] flex flex-col min-h-0">
-                <div className="px-3 py-2 bg-[#F8F8F8] border-b border-[#EAEAEA] shrink-0">
+            <div className="bg-[#FFFFFF] border border-[#E1DFDD] rounded-[2px] flex flex-col flex-1 min-h-0">
+              <div className="px-3 py-2 bg-[#F8F8F8] border-b border-[#EAEAEA] flex items-center justify-between gap-2 shrink-0 flex-wrap">
+                <div>
                   <div className="text-xs font-semibold text-[#252423]">
-                    My Daily Tasks ({dailyTasks.length})
+                    Assigned Bugs &amp; Work Items ({visibleWorkItems.length})
                   </div>
                   <div className="text-[11px] text-[#605E5C]">
-                    New &amp; Active Tasks assigned to you
+                    Bugs, Features, User Stories (Tasks excluded)
                   </div>
                 </div>
-                <div className="flex-1 min-h-0 overflow-auto p-2 space-y-1.5 bg-[#F8F8F8]/40">
-                  {dailyTasks
-                    .filter((i) =>
-                      !searchText.trim()
-                        ? true
-                        : getFieldString(i, "System.Title")
-                            .toLowerCase()
-                            .includes(searchText.trim().toLowerCase()) ||
-                          String(i.id).includes(searchText.trim()),
-                    )
-                    .map((item) => (
-                      <KanbanCard key={`dt-${item.id}`} item={item} />
-                    ))}
-                  {dailyTasks.length === 0 && (
-                    <div className="py-10 text-center text-xs text-[#605E5C]">
-                      No New or Active Tasks assigned to you.
-                    </div>
-                  )}
+                <div className="flex items-center gap-1 flex-wrap">
+                  <FilterChip
+                    active={workItemTypeFilter === "ALL"}
+                    onClick={() => setWorkItemTypeFilter("ALL")}
+                    label={`All (${workItems.length})`}
+                  />
+                  {workItemTypes.map(([type, count]) => (
+                    <FilterChip
+                      key={type}
+                      active={workItemTypeFilter === type}
+                      onClick={() => setWorkItemTypeFilter(type)}
+                      label={`${type} (${count})`}
+                    />
+                  ))}
                 </div>
               </div>
-
-              <div className="bg-[#FFFFFF] border border-[#E1DFDD] rounded-[2px] flex flex-col min-h-0">
-                <div className="px-3 py-2 bg-[#F8F8F8] border-b border-[#EAEAEA] flex items-center justify-between gap-2 shrink-0 flex-wrap">
-                  <div>
-                    <div className="text-xs font-semibold text-[#252423]">
-                      Assigned Bugs &amp; Work Items ({visibleWorkItems.length})
-                    </div>
-                    <div className="text-[11px] text-[#605E5C]">
-                      Bugs, Features, User Stories (Tasks excluded)
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1 flex-wrap">
-                    <FilterChip
-                      active={workItemTypeFilter === "ALL"}
-                      onClick={() => setWorkItemTypeFilter("ALL")}
-                      label={`All (${workItems.length})`}
-                    />
-                    {workItemTypes.map(([type, count]) => (
-                      <FilterChip
-                        key={type}
-                        active={workItemTypeFilter === type}
-                        onClick={() => setWorkItemTypeFilter(type)}
-                        label={`${type} (${count})`}
-                      />
-                    ))}
-                  </div>
-                </div>
-                <div className="flex-1 min-h-0 overflow-auto">
-                  <WorkItemTable items={visibleWorkItems} />
-                </div>
+              <div className="flex-1 min-h-0 overflow-auto">
+                <WorkItemTable items={visibleWorkItems} />
               </div>
             </div>
           )}
